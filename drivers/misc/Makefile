@@ -68,3 +68,4 @@ obj-$(CONFIG_TI_DRV2667) += ti_drv2667.o
 obj-$(CONFIG_USB_EXT_TYPE_C_PERICOM)	+= type-c-pericom.o
 obj-$(CONFIG_USB_EXT_TYPE_C_TI)		+= type-c-ti.o
 obj-$(CONFIG_TUSB320)			+= tusb320.o
+obj-$(CONFIG_RAON_REMOTE_CTRL_SOC)	+= remote_ctrl.o

@@ -598,4 +598,16 @@ config TUSB320
 	  accordingly.  It matches the DT node "my,tusb320".
 
 	  Spec: Documentation/g0245d/peripherals.md
+
+config RAON_REMOTE_CTRL_SOC
+	bool "RAON remote / IR controller (Gree G0245D)"
+	depends on I2C && GPIOLIB && OF
+	default n
+	help
+	  Say Y to enable the RAON I2C remote controller used on the Gree
+	  G0245D board.  The driver registers /dev/remote_ctrl_dev, a raw
+	  I2C pass-through character device with the vendor's GPIO/power
+	  ioctls.  It matches the DT node "raon,remote-ctrl".
+
+	  Spec: Documentation/g0245d/peripherals.md
 endmenu
