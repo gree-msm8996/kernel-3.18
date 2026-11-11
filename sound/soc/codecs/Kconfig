@@ -863,4 +863,20 @@ config SND_SOC_MSM_HDMI_CODEC_RX
 config SND_SOC_MSM_HDMI_DBA_CODEC_RX
 	bool "HDMI DBA Audio Playback"
 	depends on MSM_DBA
+
+config SND_SOC_TFA
+	bool "NXP TFA98xx smart amplifier (Gree G0245D)"
+	depends on I2C && SND_SOC
+	default n
+	help
+	  Say Y to enable the NXP TFA98xx codec used on the Gree G0245D
+	  board (i2c address 0x34, DT compatible "nxp,tfa98xx").
+
+	  The source is the NXP/CAF driver from the OnePlus OSS QC8996_N
+	  branch.  Its exported symbols and probe message match the stock
+	  G0245D kernel verbatim.  See
+	  Documentation/g0245d/peripherals.md.
+
+	  Note: this only registers the codec.  Wiring it into the MSM8996
+	  machine driver's DAI links is a separate step.
 endmenu
