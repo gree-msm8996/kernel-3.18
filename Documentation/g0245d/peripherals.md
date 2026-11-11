@@ -345,12 +345,116 @@ channel and the fb notifier from the stock driver.  None of these take part
 in pointer reporting.  The controller already runs firmware 13.0.0,
 matching the host image in the stock tree.
 
+Phase 4 -- Goodix GF816M fingerprint
+------------------------------------
+
+Evidence:
+
+    dwarf/dwarf_gf-spi.txt       struct gf_dev (512),
+                                 gf816m_gf_platform_data (64),
+                                 gf_ioc_transfer (16), gf_config (16)
+    dwarf/dwarf_gf-update.txt    firmware update path (not rebuilt)
+    gf_disas.txt                 gf_probe, gf_ioctl, gf_read, gf_compat_ioctl
+    gf_spi_disas.txt             gf_spi_setup, read/write_bytes,
+                                 read/write_byte, gf_write, gf_irq
+    gf_low_disas.txt             gf_hw_reset.isra.8, gf_open, gf_poll,
+                                 goodix_fb_state_chg_callback
+    gf_init_disas.txt            register_chrdev(154, "goodix"),
+                                 class_create("goodix-spi"), spi_register_driver
+    gf_strings.txt               DT properties, pinctrl names, probe logs
+    g0245d_from_stock.dts        goodix_touchfinger@0 on spi@7579000
+    fingerprint.default.so       HAL talks to gx_fpd through libfp_client.so;
+                                 gx_fpd owns /dev/goodix_fp
+
+Character-device ABI (must match /system/bin/gx_fpd):
+
+    #define GF_IOC_MAGIC  'g'
+    0x00006700  GF_IOC_RESET      _IO('g', 0)
+                irq_set_irq_wake(0) -> hw_reset -> irq_set_irq_wake(1)
+    0xC0106701  GF_IOC_TRANSFER   _IOWR('g', 1, struct gf_ioc_transfer)
+                cmd 0xF1 -> read_bytes(addr,len), copy_to_user(buf+5)
+                cmd 0xF0 -> copy_from_user(buf+3), write_bytes(addr,len)
+                runs at 1 MHz
+    0x40046702  GF_IOC_SPEED      _IOW('g', 2, u32), capped at 8 MHz
+
+    struct gf_ioc_transfer { u8 cmd; u8 reserve; u16 addr; u32 len; u8 *buf; };
+
+    bufsiz = 16424 (global); class "goodix-spi"; node "goodix_fp";
+    chrdev major 154, 256 minors; input device "tiny4412-key".
+
+    read()  speed 4 MHz, burst from 0x8141, count bytes from buffer+5
+    write() speed 2 MHz, count bytes into buffer+3, burst to 0x8141
+    poll()  read 0x8140, return POLLIN while buf_status has bit 7
+    irq     threaded, flags 0x2001 (RISING | ONESHOT), irq_set_irq_wake(1)
+
+SPI wire format (gf_spi_read_bytes / gf_spi_write_bytes):
+
+    read  txn 1  [0xF0, addr>>8, addr]                 3 bytes, tx only
+          txn 2  [0xF1, 0 ...] / MISO [dummy, data...] len+1 bytes, duplex
+          two separate CS-asserted transactions; payload lands at buf+5
+    write txn 1  [0xF0, addr>>8, addr, data ...]       len+3 bytes
+
+    gf_spi_setup(): mode 0, bits_per_word 8, max_speed_hz as above.
+
+Registers:
+
+    0x41E4   chip id, must be 0xBE
+    0x8000   16-byte version string, starts "GFx16M"
+    0x8140   interrupt status (bit 7 = pending), cleared by writing 0
+    0x8141   FIFO / data register
+    0x8043   operating mode
+
+Reset (gf_hw_reset.isra.8): high 5 ms -> low 16 ms -> high 70 ms; probe
+then msleep(300) before the first register access.  Power is vdd 2.8-3.3 V,
+enabled 10 ms before the reset.
+
+DT: goodix_touchfinger@0 on spi@7579000, compatible "goodix,gf",
+spi-max-frequency 16 MHz, goodix,spi_irq_gpio = <&tlmm 121 0x2008>,
+goodix,spi_reset_gpio = <&tlmm 51 0>, pinctrl
+pmx_fp_active / pmx_fp_suspend / pmx_fp_release.
+
+Kernel `3.18.20-perf-ge72d68f9aef3-dirty`, `boot_cm13_phase4_fp.img`
+(strict single-variable change: only the kernel binary differs):
+
+    [ 2.779874] goodix_fp: pdata->irq_gpio = 121, reset_gpio = 51
+    [ 2.800091] gf_data->spi->irq=505
+    [ 3.200598] goodix_fp: chip id = 0xbe
+    [ 3.201037] ==pjh version
+    [ 3.201041] version[0] = 47 ... version[5] = 4d   ("GFx16M")
+    [ 3.201267] goodix,gf spi5.0: goodix_fp probed successfully
+
+    /proc/devices                 154 goodix
+    /sys/class/goodix-spi/        goodix_fp -> .../spi5.0/goodix-spi/goodix_fp
+    /dev/goodix_fp                u:object_r:gx_fpd_device:s0
+    /proc/bus/input/devices       N: Name="tiny4412-key", event4,
+                                  KEY 0066 0074 008b 009e
+    ps                            fingerprintd + gx_fpd both running
+    service list                  fingerprint + IFingerprintDaemon registered
+    dumpsys fingerprint           {"service":"Fingerprint Manager",...}
+
+`gf_data->spi->irq=505` is byte-for-byte the stock dmesg line (line 829).
+The 16-byte version reads `47 46 78 31 36 4d 5f 01 04 04 ...`, i.e.
+"GFx16M_\x01\x04\x04"; the vendor driver memcmp()s the first six bytes
+against "GFx16M" and only runs its firmware updater on a mismatch.  This
+chip already carries its factory firmware.
+
+gx_fpd also issues `0x40186708` (_IOW('g', 8, 24 bytes)).  Stock's
+gf_ioctl only compares the three commands above and falls through to
+`gf doesn't support this command(%d)` returning 0, so returning 0 from the
+default branch is the correct, matching behaviour.  gx_fpd stays running.
+
+Known omissions: on-line firmware upgrade (gf-update.c), the hw_config()
+register tables, the vendor debugfs/sysfs attribute group and the ICE /
+download path.  Physical enrolment/authentication was not exercised; the
+kernel-side probe, character device, input device and daemon handshake are
+verified.  Phase 1/2/3 probes (TUSB320, LDO motor, TFA98xx, Zigbee,
+FT8716) and USB `05c6:9039` / CONFIGURED / adb all unchanged.
+
 Remaining work
 --------------
 
-Six private symbols are still disabled:
+Five private symbols are still disabled:
 
-    CONFIG_FINGERPRINT_GOODIX_GF816M_GF   Goodix GF816M (2 .c files)
     CONFIG_NFC_PN547_I2C             nq-nci is already in CAF; stock
                                      itself fails nfcc_hw_check
     CONFIG_RAON_REMOTE_CTRL_SOC      [remote_ir] I2C remote controller
