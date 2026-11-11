@@ -509,9 +509,6 @@ static int fts_gpio_configure(struct fts_ts_data *data)
 	msleep(pdata->hard_rst_dly);
 	gpio_set_value(pdata->reset_gpio, 1);
 
-	/* Give the controller time to leave reset before the first I2C read. */
-	msleep(20);
-
 	return 0;
 
 free_reset_gpio:
@@ -653,6 +650,16 @@ static int fts_ts_probe(struct i2c_client *client,
 		dev_err(dev, "Failed to configure the gpios\n");
 		goto err_power_off;
 	}
+
+	/*
+	 * Stock waits soft_rst_dly (150 ms from DT) plus a hard-coded 200 ms
+	 * after releasing reset before the first I2C access.  Reading earlier
+	 * returns 0x00 / 0xEF garbage: the controller has not left its boot
+	 * state yet.  This is also the reason the stock dmesg shows ~400 ms
+	 * between "input: fts_ts" and "Device ID".
+	 */
+	msleep(pdata->soft_rst_dly);
+	msleep(200);
 
 	data->ts_workqueue = create_singlethread_workqueue("fts_wq");
 	if (!data->ts_workqueue) {
