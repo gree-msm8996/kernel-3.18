@@ -255,12 +255,101 @@ instantiated by the MSM8996 ASoC machine driver.  Stock additionally logs
 Wiring the TFA98xx DAI into `sound/soc/msm/msm8996.c` is the next step
 before audio output can be validated.
 
+Phase 3 verification: FocalTech FT8716 touchscreen
+--------------------------------------------------
+
+Display was never broken on the CAF base.  `mdssfb_80000` registers at
+1080x1920 and the earlier "black screen" was the 30 s screen timeout:
+`input keyevent 26` wakes the panel (`mScreenState=ON`,
+`lcd-backlight/brightness=10`) and `screencap -p` returns a normal lock
+screen (`work/wake.png`, `work/wake_phase3.png`).  The stock 90-DTB table
+already carries `qcom,mdss_dsi_ft8716_1080p_video`, so no panel work was
+needed.
+
+The touch driver was rebuilt from the stock binary rather than from a
+vendor tree.  Sources of truth:
+
+    QFIL/vmlinux DWARF CU  drivers/input/touchscreen/ft8716/focaltech_core.c
+    objdump                 fts_ts_probe, fts_report_value,
+                            fts_touch_irq_work, fts_ts_interrupt,
+                            fts_i2c_read/write, fts_power_init/on,
+                            fts_gpio_configure, fts_update_fw_ver
+    g0245d_from_stock.dts   focaltech@38 on i2c-12, address 0x38
+    stock_dmesg.txt         expected probe output
+
+Recovered hardware contract:
+
+    register        meaning                       stock value
+    0xA3            chip id                       0x87
+    0x88            report rate, value * 10      6 -> 60 Hz
+    0x80            threshold
+    0xA6 / 0xB2 / 0xB3  firmware version         13.0.0
+    0xA8            vendor id
+    0x00            touch packet: 1-byte write, then 63-byte read
+
+    packet[2] & 0x0f                     point count
+    point i = packet[3 + i*6]:
+      p[0] >> 6                          event (0/2 down, 1/3 up)
+      ((p[0] & 0x0f) << 8) | p[1]       x
+      ((p[2] & 0x0f) << 8) | p[3]       y
+      (p[2] >> 4) & 0x0f                finger id (stop when > 14)
+      p[4]                              pressure, 0 -> 1
+      p[5] >> 4                         area, 0 -> 9
+
+    power       vdd 2.6-3.3 V, vcc_i2c 1.8 V, pmx_ts_active pinctrl
+    reset       irq GPIO input; reset GPIO low 20 ms, then high
+    post-reset  soft_rst_dly (150 ms) + 200 ms   <-- critical, see below
+    input       "fts_ts", BUS_I2C, 10 type-B slots,
+                ABS_MT_POSITION_X 0..1080, Y 0..1920,
+                ABS_MT_TOUCH_MAJOR 0..15, ABS_MT_PRESSURE 0..255,
+                BTN_TOUCH
+    irq         falling edge + ONESHOT, NULL thread_fn;
+                disable_irq_nosync() in handler, enable_irq() at end of work
+
+The first boot (`boot_cm13_phase3_touch.img`) registered the input device
+but read back garbage:
+
+    [ 2.437871] fts_ts 12-0038: Device ID = 0x00
+    [ 2.438030] fts_ts 12-0038: report rate = 2390Hz
+    [ 2.438636] fts_ts 12-0038: Firmware version = 239.239.239
+
+The controller was still in its boot state.  Stock `fts_ts_probe` sleeps
+`soft_rst_dly` (150 ms from DT) and then a hard-coded 200 ms after
+releasing reset; the stock dmesg shows ~400 ms between `input: fts_ts`
+and `Device ID`.  The first version waited only 40 ms.  Adding both delays
+fixed it with no other change.
+
+Kernel `3.18.20-perf-g634ef4bdbb10-dirty`, `boot_cm13_phase3_touch_v2.img`
+(strict single-variable change: only the kernel binary differs):
+
+    [ 2.372628] input: fts_ts as .../12-0038/input/input3
+    [ 2.777846] fts_ts 12-0038: Device ID = 0x87
+    [ 2.778005] fts_ts 12-0038: report rate = 60Hz
+    [ 2.778611] fts_ts 12-0038: Firmware version = 13.0.0
+    [ 2.778864] fts_ts 12-0038: fts_ts probed successfully!
+
+`getevent -p` on `/dev/input/event3`:
+
+    KEY (0001): 014a
+    ABS (0003): 002f 0..9      0030 0..15
+                0035 0..1080   0036 0..1920
+                0039 0..65535  003a 0..255
+
+`dumpsys input` recognises `Device 8: fts_ts`, Sources `0x00002002`,
+Touch Input Mapper, X 0..1079 / Y 0..1919.  USB `05c6:9039`,
+`android0/state = CONFIGURED` and adb unchanged; phase-1/2 probe lines
+(TUSB320, LDO motor, TFA98xx, Zigbee) all still present.
+
+Known omissions: firmware upgrade, gesture, sysfs/debugfs, APK debug
+channel and the fb notifier from the stock driver.  None of these take part
+in pointer reporting.  The controller already runs firmware 13.0.0,
+matching the host image in the stock tree.
+
 Remaining work
 --------------
 
-Seven private symbols are still disabled:
+Six private symbols are still disabled:
 
-    CONFIG_TOUCHSCREEN_FT8716        Focaltech FT8716 touch (5 .c files)
     CONFIG_FINGERPRINT_GOODIX_GF816M_GF   Goodix GF816M (2 .c files)
     CONFIG_NFC_PN547_I2C             nq-nci is already in CAF; stock
                                      itself fails nfcc_hw_check
