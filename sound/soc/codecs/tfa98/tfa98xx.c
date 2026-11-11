@@ -927,7 +927,10 @@ static int tfa98xx_i2c_probe(struct i2c_client *i2c,
 		goto wq_fail;
 	}
 
-	tfa98xx->rst_gpio = of_get_named_gpio(np, "reset_gpio",0);
+	/* G0245D DT spells this "reset-gpio"; keep the OnePlus form as fallback. */
+	tfa98xx->rst_gpio = of_get_named_gpio(np, "reset-gpio", 0);
+	if (tfa98xx->rst_gpio < 0)
+		tfa98xx->rst_gpio = of_get_named_gpio(np, "reset_gpio", 0);
 	ret = gpio_request(tfa98xx->rst_gpio, "tfa reset gpio");
 	if (ret < 0)
 	{
@@ -950,7 +953,8 @@ static int tfa98xx_i2c_probe(struct i2c_client *i2c,
 		goto codec_fail;
 	}
 
-	pr_debug("tfa98xx probed successfully!");
+	/* Stock G0245D emits this line at info level; keep it observable. */
+	pr_info("%s(): tfa98xx probed successfully!\n", __func__);
 
 
 	error = sysfs_create_file(&i2c->dev.kobj, &tfa98xx_state_attr.attr);
