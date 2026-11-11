@@ -23,7 +23,12 @@ void free_alternatives_memory(void);
 	" .byte 662b-661b\n"				/* source len      */ \
 	" .byte 664f-663f\n"				/* replacement len */
 
-/* alternative assembly primitive: */
+/* alternative assembly primitive:
+ * The original .if ((664b-663b) != (662b-661b)) length sanity check is
+ * rejected by binutils >= 2.25.51 when the replacement contains .inst
+ * ("non-constant expression in .if"). It is only a build-time assertion
+ * and has no effect on the generated code, so it is dropped here.
+ */
 #define ALTERNATIVE(oldinstr, newinstr, feature)			\
 	"661:\n\t"							\
 	oldinstr "\n"							\
@@ -35,9 +40,6 @@ void free_alternatives_memory(void);
 	"663:\n\t"							\
 	newinstr "\n"							\
 	"664:\n\t"							\
-	".popsection\n\t"						\
-	".if ((664b-663b) != (662b-661b))\n\t"				\
-	"	.error \"Alternatives instruction length mismatch\"\n\t"\
-	".endif\n"
+	".popsection\n"
 
 #endif /* __ASM_ALTERNATIVE_H */

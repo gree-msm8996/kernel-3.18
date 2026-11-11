@@ -147,8 +147,12 @@ __a_flags	=                          $(call flags,_a_flags)
 __cpp_flags     =                          $(call flags,_cpp_flags)
 endif
 
+# CAF headers often use TRACE_INCLUDE_PATH "." (or include sibling headers
+# by bare name), which resolves against include/trace/ unless the source
+# directory itself is on the include path. Keep this here rather than in
+# dozens of per-directory Makefiles.
 c_flags        = -Wp,-MD,$(depfile) $(NOSTDINC_FLAGS) $(LINUXINCLUDE)     \
-		 $(__c_flags) $(modkern_cflags)                           \
+		 -I$(srctree)/$(src) $(__c_flags) $(modkern_cflags)       \
 		 -D"KBUILD_STR(s)=\#s" $(basename_flags) $(modname_flags)
 
 a_flags        = -Wp,-MD,$(depfile) $(NOSTDINC_FLAGS) $(LINUXINCLUDE)     \
