@@ -552,8 +552,19 @@ All 11 private symbols are now accounted for:
 
 Still open:
 
-* TFA98xx is registered as a codec but not wired into the msm8996.c
-  machine driver DAI link; audio output is not verified.
+* TFA98xx registers via `snd_soc_register_codec()` and the CAF sound card
+  `msm8996-tasha-mtp-snd-card` comes up, but the machine driver has no
+  DAI link pointing at the tfa98xx codec.  ASoC therefore never calls
+  `tfa98xx_probe()` (the codec driver `.probe`), so
+  `tfa98xx_cnt_loadfile()` never runs and the `tfa98xx codec registered`
+  line is missing.  Stock loads `/system/etc/firmware/tfa98xx.cnt`
+  (4146 bytes) and reaches `tfa98xx_set_dai_fmt()` before the card
+  registers.  The stock `qcom,audio-routing` references a `hifi amp`
+  widget paired with `LINEOUT1` / `LINEOUT2` (the tfa98xx DAPM side),
+  while `asoc-codec` only names `msm-stub-codec.1` and
+  `msm-hdmi-audio-codec-rx`.  Next step: find where the vendor
+  `msm8996.c` adds the amp (a dai_link or an aux_dev) and mirror it.
+  Audio output is not verified.
 * Physical interaction was not exercised: finger enrolment /
   authentication, actual touch input, and IR remote key presses all need
   a person at the device.  Only kernel-side registration and handshakes
