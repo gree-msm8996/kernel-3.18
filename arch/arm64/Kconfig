@@ -269,6 +269,18 @@ config ARCH_MSM8996
 	  This enables support for the MSM8996 chipset. If you don't
 	  know what to do here, say N
 
+config G0245D
+	bool "Gree G0245D board"
+	depends on ARCH_MSM8996
+	help
+	  Select the Gree G0245D board-level peripherals.  This is a board
+	  selector only; individual drivers have their own Kconfig symbols
+	  and default to this value where appropriate.
+
+	  The stock G0245D kernel is a clean CAF 3.18.20 tree with a small
+	  set of vendor drivers added.  See Documentation/g0245d/peripherals.md
+	  for the reconstruction spec of those drivers.
+
 config ARCH_MSMCOBALT
 	bool "Enable Support for Qualcomm MSMCOBALT"
 	depends on ARCH_MSM

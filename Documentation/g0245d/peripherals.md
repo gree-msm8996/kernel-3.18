@@ -1,0 +1,184 @@
+Gree G0245D private peripherals — reconstruction spec
+=====================================================
+
+This file records the evidence used to rebuild the G0245D private drivers on
+top of a clean CAF 3.18.20 tree.  Everything here comes from the stock
+`3.18.20-perf` kernel, not from any vendor source drop.
+
+Evidence chain
+--------------
+
+* `QFIL/vmlinux` — 193 MB aarch64 ELF, not stripped, with `.debug_info`,
+  `.debug_line`, `.symtab`.  DWARF exposes the original source paths:
+
+      /home/tanjinjuan/code/1031_MP_G0245D_20170815/20181107_22_HALO_1.2.4_K1/kernel/
+
+  2323 compilation units; 16 of them are G0245D-private drivers.
+* `stock_dmesg.txt` — 2265 lines, gives the exact probe messages and the
+  timing/ordering to match.
+* `stock_kallsyms.txt` — 127688 symbols, grouped per driver.
+* `stock_config.gz` — 3661 config entries, 1412 enabled.  Compared with the
+  clean CAF Kconfig symbol set, exactly 11 enabled symbols do not exist in
+  CAF.  Those 11 are the whole private delta.
+* `g0245d_from_stock.dts` — decompiled from `dtb_44.dtb`, which is
+  byte-identical to the DTB selected on this unit
+  (`msm-id <0xf6 0x30001>`, `board-id <0x08 0x00>`).  All private DT nodes
+  already exist in the stock DTB table appended to the boot image, so a
+  rebuilt driver only has to match `compatible` and property names in order
+  to probe.  No DT rewrite is required for this phase.
+
+Private config delta (stock enabled, absent from clean CAF)
+-----------------------------------------------------------
+
+    CONFIG_G0245D=y                          board selector
+    CONFIG_RGB_G0245D=y                      qpnp_rgb_set()
+    CONFIG_TOUCHSCREEN_FT8716=y              Focaltech FT8716 touch
+    CONFIG_SND_SOC_TFA=y                     NXP TFA98xx amplifier
+    CONFIG_TUSB320=y                         TI TUSB320 Type-C
+    CONFIG_NFC_PN547_I2C=y                   NXP PN547 / nq-nci NFC
+    CONFIG_FINGERPRINT_GOODIX_GF816M_GF=y    Goodix GF816M fingerprint
+    CONFIG_INPUT_LDO_MOTOR=y                 LDO vibrator
+    CONFIG_RAON_REMOTE_CTRL_SOC=y            RAON remote controller
+    CONFIG_ZIGBEE_ENABLE=y                   TI CC2630 Zigbee
+    CONFIG_MSM_BUSPM_DEV=m                   buspm coresight (CAF native in
+                                             the OnePlus tree)
+
+Original source paths recovered from DWARF
+------------------------------------------
+
+    drivers/misc/tusb320.c
+    drivers/input/misc/ldo_motor.c
+    drivers/input/misc/zigbee.c
+    drivers/input/touchscreen/ft8716/{focaltech_core,ctl,ex_fun,flash,gesture}.c
+    drivers/input/touchscreen/gf816m/{gf-spi,gf-update}.c
+    drivers/misc/tusb320.c
+    drivers/nfc/nq-nci.c                     (CAF already has this file)
+    drivers/nfc/pn5xx-i2c/pn5xx_i2c.c
+    drivers/platform/msm/msm_bus/msm_buspm_coresight_adhoc.c
+    sound/soc/codecs/tfa98/{tfa98xx,tfa_container,tfa_dsp}.c
+
+Phase 1 drivers rebuilt in this series
+--------------------------------------
+
+### CONFIG_TUSB320 — `drivers/misc/tusb320.c`
+
+DWARF (`dwarf_tusb320.txt`) and disassembly of `tusb320_probe` at
+`0xffffffc0006a1d94`:
+
+    u8  tusb320_read(u8 reg)                  /* line 69  */
+    void tusb320_write(u8 reg, u8 data)       /* line 55  */
+    void switch_usb_config(u8 num)            /* line 88  */
+    irqreturn_t tusb320_irq_thread(int, void*)/* line 119 */
+    int  tusb320_probe(i2c_client*, const i2c_device_id*) /* line 136 */
+
+File-scope state: `tusb320_client`, `irq_gpio`, `config_gpio`,
+`enable_gpio`, `avdd`, `tusb320_match_table[2]`, `tusb320_i2c_idtable[2]`.
+
+Register behaviour read straight out of the machine code:
+
+    probe:      tusb320_write(0x0a, tusb320_read(0x0a) | 0x08)
+    irq:        status = tusb320_read(0x09)
+                switch_usb_config(status)
+                tusb320_write(0x09, 0x10)
+    switch_usb_config(num):
+                if (num & 0xc0)  -> attached: enable_gpio output high,
+                                    config_gpio output (num & 0x20 ? 0 : 1)
+                else             -> detached: enable_gpio and config_gpio
+                                    back to input
+                regulator_enable(avdd) in both branches
+
+`avdd` is set to 3,000,000 uV when `regulator_count_voltages() > 0`.
+IRQ flags are `IRQF_TRIGGER_LOW | IRQF_ONESHOT` (0x2008, matching the DT
+`interrupts = <0x7b 0x2008>`).
+
+DT node (`i2c@75b5000`, `tusb320@67`):
+
+    compatible = "my,tusb320";
+    avdd-supply = <...>;
+    tusb320,irq-gpio     = <... 0x7b 0x2008>;
+    tusb320,select-gpio  = <... 0x5c 0x00>;
+    tusb320,enable-gpio  = <... 0x2f 0x00>;
+
+Stock log to match: `[ 2.128419] tusb320_probe tusb320 successfully.`
+
+### CONFIG_ZIGBEE_ENABLE — `drivers/input/misc/zigbee.c`
+
+DWARF (`dwarf_zigbee.txt`), `zigbee_data` size 88:
+
+    struct zigbee_data {
+        struct miscdevice mdev;        /* +0  */
+        int  en_gpio;                  /* +72 */
+        u32  en_gpio_flags;            /* +76 */
+        int  reset_gpio;               /* +80 */
+        u32  reset_gpio_flags;         /* +84 */
+    };
+
+File scope: `g_zigbee_data`, `cc2630_zigbee_sem`, `zigbee_pinctrl`,
+`zigbee_state_active`, `zigbee_state_suspend`, `open_zigbee_flag`,
+`zigbee_fops`, `zigbee_device`, `zigbee_of_match[2]`,
+`zigbee_platform_driver`.
+
+Functions: `zigbee_open(28)`, `zigbee_close(33)`, `zigbee_read(38)`,
+`zigbee_write(60)`, `zigbee_pinctrl_select(108)`,
+`zigbee_pinctrl_init(129)`, `zigbee_platform_probe(162)`,
+`suspend(240)`, `resume(250)`, `remove(261)`, `init(294)`, `exit(299)`.
+`__initcall_zigbee_init7` means `late_initcall`.
+
+DT node:
+
+    zigbee {
+        compatible = "TI,cc2630";
+        cc2630,en-gpio     = <... 0x3f 0x00>;
+        cc2630,reset-gpio  = <... 0x49 0x00>;
+        pinctrl-names = "zigbee_active\0zigbee_suspend";
+    };
+
+Stock logs to match:
+
+    [ 3.981323] huangjq:zigbee en_gpio = 63,reset_gpio = 73.
+    [ 4.040118] zigbee_platform_probe:probe successfully!
+
+### CONFIG_INPUT_LDO_MOTOR — `drivers/input/misc/ldo_motor.c`
+
+DWARF (`dwarf_ldo_motor.txt`), `ldo_motor_data` size 576:
+
+    struct ldo_motor_data {
+        unsigned int GpioEnable;       /* +0   */
+        struct class *class;           /* +8   */
+        struct device *device;         /* +16  */
+        dev_t version;                 /* +24  */
+        struct cdev cdev;              /* +32  */
+        struct switch_dev sw_dev;      /* +136 */
+        struct wake_lock wklock;       /* +176 */
+        struct hrtimer timer;          /* +400 */
+        struct mutex lock;             /* +496 */
+        struct timed_output_dev to_dev;/* +536 */
+    };
+
+Functions: `vibrator_get_time(31)`, `vibrator_enable(44)`,
+`vibrator_timer_func(60)`, `dev2605_open(70)`, `Haptics_init(88)`,
+`ldo_motor_init(180)`, `ldo_motor_exit(185)`.
+`__initcall_ldo_motor_init6` means `device_initcall`.
+
+`ldo_motor_init` disassembly shows `GpioEnable = 85` (`mov w0, #0x55`),
+`gpio_request(85, "ldo_motorEnable")`, then output-low.  There is no DT node
+for this device — the GPIO number is hard-coded in the vendor driver.
+
+The user-visible interface is the Android `timed_output` class
+(`/sys/class/timed_output/vibrator/enable`), plus the char device and switch
+class node that the stock driver also registers.
+
+Stock logs to match:
+
+    [ 3.315261] ldo_motor_init
+    [ 3.317058] ldo_motor_init_succeed
+
+Verification procedure
+-----------------------
+
+1. Enable a group of `CONFIG_*` in `arch/arm64/configs/g0245d_defconfig`.
+2. Full build with the pure-CAF toolchain fixes already committed.
+3. Repack with `work/build_cm13_boot.sh`: stock ramdisk, stock cmdline and
+   the stock 90-DTB table are kept, only the kernel binary changes.
+4. `fastboot boot boot_cm13_caf.img`, then check `adb shell dmesg` for the
+   probe lines above and confirm `05c6:9039` / `adb devices` still come up.
