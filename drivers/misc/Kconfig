@@ -586,4 +586,16 @@ source "drivers/misc/mic/Kconfig"
 source "drivers/misc/genwqe/Kconfig"
 source "drivers/misc/echo/Kconfig"
 source "drivers/misc/cxl/Kconfig"
+
+config TUSB320
+	bool "TI TUSB320 Type-C controller (Gree G0245D)"
+	depends on I2C && GPIOLIB && REGULATOR
+	default n
+	help
+	  Say Y to enable the TUSB320 Type-C controller used on the Gree
+	  G0245D board.  The driver reads the attach state from register
+	  0x09 on a low-level interrupt and drives the select/enable GPIOs
+	  accordingly.  It matches the DT node "my,tusb320".
+
+	  Spec: Documentation/g0245d/peripherals.md
 endmenu
