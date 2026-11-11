@@ -214,14 +214,60 @@ The zigbee GPIO numbers (63 / 73) match the stock kernel exactly, which
 confirms the DT node and GPIO numbering are correctly interpreted.  No
 USB/adb regression, no early hang, display path still initialises.
 
+Phase 2 verification: NXP TFA98xx amplifier
+-------------------------------------------
+
+The OnePlus OSS `QC8996_N` branch carries `sound/soc/codecs/tfa9890/`
+whose symbols (`tfa98xx_cnt_loadfile`, `tfaContWriteFile`,
+`tfaRunColdStartup`, `tfa98xx_i2c_probe`) and probe string match the stock
+binary verbatim.  It was imported to `sound/soc/codecs/tfa98/` (the stock
+path) with these board-specific changes:
+
+* `<sound/tfa98xx.h>` and `<sound/sounddebug.h>` kept private to `tfa98/`
+  instead of adding OnePlus headers to the global include tree;
+* `recoverMtp0` localised (the OnePlus machine driver used to set it);
+* DT compatible changed from `nxp,tfa9890` to the stock `nxp,tfa98xx`;
+* the reset GPIO property fixed from `reset_gpio` to the stock
+  `reset-gpio` (both spellings accepted);
+* probe success moved from invisible `pr_debug()` to info level, matching
+  the stock message.
+
+Kernel `3.18.20-perf-gcf2425badc6f`, `boot_cm13_phase2.img` (again a strict
+single-variable change: +15438 bytes of kernel, identical cmdline,
+addresses, ramdisk and 90-DTB table):
+
+    [ 2.060166] tusb320_probe tusb320 successfully.
+    [ 2.417877] ldo_motor_init / ldo_motor_init_succeed
+    [ 3.000461] tfa98xx_i2c_probe
+    [ 3.002747] tfa98xx_i2c_probe(): tfa98xx probed successfully!
+    [ 3.180516] huangjq:zigbee en_gpio = 63,reset_gpio = 73.
+    [ 3.200119] zigbee_platform_probe:probe successfully!
+
+USB `05c6:9039`, `android0/state = CONFIGURED` and adb all still work.
+The `tasha_codec` stack dump around 4.7 s also appears in the phase-1
+dmesg with the same counts, so it is a pre-existing CAF wcd9335 diagnostic,
+not a regression from this driver.
+
+Known limitation: the codec is registered by the i2c probe but is not yet
+instantiated by the MSM8996 ASoC machine driver.  Stock additionally logs
+`tfa98xx_cnt_loadfile(): loaded tfa98xx.cnt` and
+`tfa98xx 6-0034: tfa98xx codec registered`; those lines are absent here.
+Wiring the TFA98xx DAI into `sound/soc/msm/msm8996.c` is the next step
+before audio output can be validated.
+
 Remaining work
 --------------
 
-Eight private symbols are still disabled.  The next group is the NXP
-TFA98xx amplifier: the OnePlus OSS `QC8996_N` branch carries
-`sound/soc/codecs/tfa9890/` whose symbols (`tfa98xx_cnt_loadfile`,
-`tfaContWriteFile`, `tfaRunColdStartup`, `tfa98xx_i2c_probe`) and probe
-string (`tfa98xx probed successfully!`) match the stock binary verbatim;
-only the compatible string needs to change from `nxp,tfa9890` to
-`nxp,tfa98xx`.  FT8716 touch, GF816M fingerprint, RAON remote control,
-RGB and buspm follow after that.
+Seven private symbols are still disabled:
+
+    CONFIG_TOUCHSCREEN_FT8716        Focaltech FT8716 touch (5 .c files)
+    CONFIG_FINGERPRINT_GOODIX_GF816M_GF   Goodix GF816M (2 .c files)
+    CONFIG_NFC_PN547_I2C             nq-nci is already in CAF; stock
+                                     itself fails nfcc_hw_check
+    CONFIG_RAON_REMOTE_CTRL_SOC      [remote_ir] I2C remote controller
+    CONFIG_RGB_G0245D                qpnp_rgb_set() in leds-qpnp
+    CONFIG_MSM_BUSPM_DEV             buspm coresight (CAF source exists)
+    CONFIG_G0245D                    board selector (already enabled)
+
+Plus the machine-driver DAI wiring above, and replacing the appended stock
+90-DTB table with DTS/DTSI built from this tree.
