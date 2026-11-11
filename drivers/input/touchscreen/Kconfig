@@ -1117,4 +1117,5 @@ config TOUCHSCREEN_MAXIM_STI
 
 source "drivers/input/touchscreen/gt9xx/Kconfig"
 source "drivers/input/touchscreen/ft8716/Kconfig"
+source "drivers/input/touchscreen/gf816m/Kconfig"
 endif

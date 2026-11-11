@@ -1,0 +1,12 @@
+config FINGERPRINT_GOODIX_GF816M_GF
+	bool "Goodix GF816M fingerprint sensor (Gree G0245D)"
+	depends on SPI_MASTER && GPIOLIB && INPUT && OF
+	default n
+	help
+	  Say Y here to enable the Goodix GF816M fingerprint sensor found on
+	  the Gree G0245D board.  The driver registers /dev/goodix_fp (major
+	  154) with the GF_IOC_RESET / GF_IOC_TRANSFER / GF_IOC_SPEED ioctl
+	  ABI expected by the vendor gx_fpd daemon, and a threaded interrupt
+	  on the sensor IRQ line.
+
+	  If unsure, say N.

@@ -1,0 +1,1 @@
+obj-$(CONFIG_FINGERPRINT_GOODIX_GF816M_GF) += gf_spi.o
