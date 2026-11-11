@@ -1,0 +1,15 @@
+config TOUCHSCREEN_FT8716
+	bool "FocalTech FT8716 touchscreen (Gree G0245D)"
+	depends on I2C && GPIOLIB && INPUT
+	default n
+	help
+	  Say Y here to enable the FocalTech FT8716 capacitive touchscreen
+	  found on the Gree G0245D board.  The controller sits on i2c-12 at
+	  address 0x38 and reports up to ten fingers in a 63-byte packet.
+
+	  This driver implements the data path only (probe, power, reset,
+	  IRQ/workqueue, type-B multitouch reporting).  Firmware upgrade,
+	  gesture and debug interfaces from the vendor driver are not
+	  included.
+
+	  If unsure, say N.
