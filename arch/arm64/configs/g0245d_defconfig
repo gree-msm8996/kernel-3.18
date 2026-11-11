@@ -624,3 +624,5 @@ CONFIG_ZIGBEE_ENABLE=y
 CONFIG_INPUT_LDO_MOTOR=y
 # phase 2
 CONFIG_SND_SOC_TFA=y
+# phase 3: display / touch / fingerprint
+CONFIG_TOUCHSCREEN_FT8716=y
