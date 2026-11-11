@@ -627,3 +627,5 @@ CONFIG_SND_SOC_TFA=y
 # phase 3: display / touch / fingerprint
 CONFIG_TOUCHSCREEN_FT8716=y
 CONFIG_FINGERPRINT_GOODIX_GF816M_GF=y
+# phase 4: remaining private peripherals
+CONFIG_RAON_REMOTE_CTRL_SOC=y
