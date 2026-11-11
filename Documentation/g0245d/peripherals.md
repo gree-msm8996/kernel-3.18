@@ -182,3 +182,46 @@ Verification procedure
    the stock 90-DTB table are kept, only the kernel binary changes.
 4. `fastboot boot boot_cm13_caf.img`, then check `adb shell dmesg` for the
    probe lines above and confirm `05c6:9039` / `adb devices` still come up.
+
+Phase 1 verification (on hardware)
+----------------------------------
+
+Kernel `3.18.20-perf-gb64f857087f7` (the `-g<hash>` suffix is the commit
+that produced the image), packed as `boot_cm13_phase1.img`.  The image is a
+strict single-variable change against the previously verified
+`boot_cm13_caf.img`: identical cmdline, load addresses, ramdisk and appended
+90-DTB table, only the kernel binary differs (+6654 bytes).
+
+    fastboot boot boot_cm13_phase1.img -> OKAY
+    /proc/version: 3.18.20-perf-gb64f857087f7
+    lsusb        : 05c6:9039 Qualcomm, Inc. Android
+    android0/state: CONFIGURED
+    adb devices  : S002270031610  device
+
+Probe messages, stock vs rebuilt (stock timings from `stock_dmesg.txt`):
+
+    stock                                    rebuilt
+    -----                                    -------
+    [ 2.128419] tusb320_probe ...           [ 2.021092] tusb320_probe tusb320 successfully.
+    [ 3.315261] ldo_motor_init              [ 2.373559] ldo_motor_init
+    [ 3.317058] ldo_motor_init_succeed     [ 2.373718] ldo_motor_init_succeed
+    [ 3.981323] huangjq:zigbee             [ 3.138576] huangjq:zigbee
+                en_gpio = 63,reset_gpio = 73        en_gpio = 63,reset_gpio = 73.
+    [ 4.040118] zigbee_platform_probe      [ 3.150110] zigbee_platform_probe:
+                :probe successfully!                 :probe successfully!
+
+The zigbee GPIO numbers (63 / 73) match the stock kernel exactly, which
+confirms the DT node and GPIO numbering are correctly interpreted.  No
+USB/adb regression, no early hang, display path still initialises.
+
+Remaining work
+--------------
+
+Eight private symbols are still disabled.  The next group is the NXP
+TFA98xx amplifier: the OnePlus OSS `QC8996_N` branch carries
+`sound/soc/codecs/tfa9890/` whose symbols (`tfa98xx_cnt_loadfile`,
+`tfaContWriteFile`, `tfaRunColdStartup`, `tfa98xx_i2c_probe`) and probe
+string (`tfa98xx probed successfully!`) match the stock binary verbatim;
+only the compatible string needs to change from `nxp,tfa9890` to
+`nxp,tfa98xx`.  FT8716 touch, GF816M fingerprint, RAON remote control,
+RGB and buspm follow after that.
