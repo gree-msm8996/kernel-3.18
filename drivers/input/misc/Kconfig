@@ -746,4 +746,16 @@ config INPUT_DRV2667_HAPTICS
 	  To compile this driver as a module, choose M here: the
 	  module will be called drv260x-haptics.
 
+config ZIGBEE_ENABLE
+	bool "TI CC2630 Zigbee radio interface (Gree G0245D)"
+	depends on GPIOLIB && PINCTRL
+	default n
+	help
+	  Say Y to enable the CC2630 Zigbee radio control interface used on
+	  the Gree G0245D board.  Matches the "TI,cc2630" DT node and exposes
+	  a "zigbee" misc device which reports and drives the radio enable
+	  GPIO.
+
+	  Spec: Documentation/g0245d/peripherals.md
+
 endif
