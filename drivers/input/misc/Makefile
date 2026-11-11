@@ -72,3 +72,4 @@ obj-$(CONFIG_INPUT_XEN_KBDDEV_FRONTEND)	+= xen-kbdfront.o
 obj-$(CONFIG_INPUT_YEALINK)		+= yealink.o
 obj-$(CONFIG_INPUT_IDEAPAD_SLIDEBAR)	+= ideapad_slidebar.o
 obj-$(CONFIG_ZIGBEE_ENABLE)		+= zigbee.o
+obj-$(CONFIG_INPUT_LDO_MOTOR)		+= ldo_motor.o

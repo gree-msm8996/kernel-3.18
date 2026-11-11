@@ -758,4 +758,16 @@ config ZIGBEE_ENABLE
 
 	  Spec: Documentation/g0245d/peripherals.md
 
+config INPUT_LDO_MOTOR
+	bool "LDO motor vibrator (Gree G0245D)"
+	depends on GPIOLIB && SWITCH && WAKELOCK && ANDROID_TIMED_OUTPUT
+	default n
+	help
+	  Say Y to enable the LDO motor vibrator on the Gree G0245D board.
+	  The stock driver has no DT node and drives GPIO 85 directly.  It
+	  exposes the Android timed_output "vibrator" interface together
+	  with the "motordata" char device and switch class node.
+
+	  Spec: Documentation/g0245d/peripherals.md
+
 endif
