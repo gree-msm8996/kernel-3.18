@@ -450,17 +450,114 @@ kernel-side probe, character device, input device and daemon handshake are
 verified.  Phase 1/2/3 probes (TUSB320, LDO motor, TFA98xx, Zigbee,
 FT8716) and USB `05c6:9039` / CONFIGURED / adb all unchanged.
 
+Phase 5 -- RAON remote / IR and full acceptance
+----------------------------------------------
+
+RAON evidence:
+
+    dwarf/dwarf_remote_ctrl.txt      struct remote_ctrl_data (32),
+                                     struct remote_ctrl_s (32),
+                                     global _i2c_buf[2048], gDeviceData,
+                                     rx_lock / tx_lock, RC_ID[2]
+    raon_disas.txt                   open/release/read/write/ioctl,
+                                     probe, remove, suspend, resume
+    raon_init_disas.txt              i2c_add_driver()
+    raon_strings.txt                 DT properties, pinctrl states,
+                                     class/device names, probe logs
+    g0245d_from_stock.dts            raon_remote_ctrl@50 on i2c@75b6000
+    init.qcom.rc                     chmod 0666 /dev/remote_ctrl_dev,
+                                     chown system system
+    file_contexts                    /dev/remote_ctrl_dev ->
+                                     u:object_r:remote_ctrl_dev_device:s0
+
+Contract:
+
+    compatible      "raon,remote-ctrl", I2C address 0x50
+    DT gpios        remote-ctrl,en-gpio, -init-gpio, -reset-gpio
+    pinctrl         raon_remote_default / raon_remote_sleeps
+    chrdev          alloc_chrdev_region, class "remote_ctrl_class",
+                    device "remote_ctrl_dev", cdev with 1 minor
+    _i2c_buf        2048 bytes, protected by rx_lock / tx_lock
+    read()          one I2C_M_RD msg on addr 0x50, len = count
+    write()         copy_from_user -> i2c_master_send(client, buf, count)
+    ioctl           0x1001-0x1004 GPIO direction/value,
+                    0x7205 / 0x7206 power on/off sequence,
+                    0x7207 I2C write, 0x7208 write-then-read
+    power-on        en=1, init=1, reset 0 -> 10 ms -> 1 -> 10 ms
+
+Kernel `3.18.20-perf-g2f3573b8b147`, `boot_cm13_phase5_all.img`:
+
+    [ 2.019601] [remote_ctrl] remote_ctrl_init
+    [ 2.020083] [remote_ctrl] remote_ctrl_probe
+    [ 2.020136] [remote_ir]: en_gpio = 50,init_gpio:126,reset_gpio:11.
+
+The GPIO line is byte-for-byte the stock dmesg line (line 695).
+/proc/devices carries the remote_ctrl chrdev and
+/sys/class/remote_ctrl_class/remote_ctrl_dev exists, so init.qcom.rc
+finds the node it chmods.
+
+Two of the original 11 private symbols need no new driver at all:
+
+    CONFIG_RGB_G0245D   CAF's leds-qpnp already registers red/green/blue
+                        from the stock qcom,rgb_0/1/2 nodes.  qpnp_rgb_set
+                        is static in both kernels.  All three sysfs LED
+                        nodes (with blink / duty_pcts / lut_flags / ramp)
+                        and button-backlight are present.
+    CONFIG_NFC_PN547_I2C
+                        CAF's nq-nci is enabled and produces exactly the
+                        same three failure lines as stock:
+                          nq-nci 8-0028: nfcc_hw_check: - i2c_master_send Error
+                          nq-nci 8-0028: nfcc_hw_check: - NFCC HW not available
+                          nq-nci 8-0028: nqx_probe: probing nqxx failed
+                        The NFCC does not answer on this board, in stock too.
+
+CONFIG_MSM_BUSPM_DEV is `=m` in stock and has no vmlinux symbol; CAF
+already carries msm_buspm_coresight_adhoc.c under CONFIG_CORESIGHT.
+
+Full acceptance, `boot_cm13_phase5_all.img`, `verify_phase5_all.sh`:
+
+    34 passed, 0 failed
+
+    USB/adb        05c6:9039, android0 CONFIGURED, adb online
+    display        fb0 1080x1920p-360, mWakefulness=Awake,
+                   Display Power=ON, backlight 10,
+                   screencap 1080x1920 lock screen (work/wake_phase5.png)
+    touch          fts_ts chip 0x87, 60 Hz, fw 13.0.0, event3 ABS caps
+    fingerprint    GF816M 0xbe / "GFx16M", major 154, goodix_fp,
+                   tiny4412-key, gx_fpd running
+    remote         remote_ctrl_init/probe, GPIO 50/126/11, chrdev, class
+    RGB            red / green / blue / button-backlight
+    NFC            nq-nci, same HW-not-available as stock
+    phase 1/2      TUSB320, LDO motor, Zigbee, TFA98xx all probed
+
+Strict single-variable build: ramdisk, cmdline, addresses and the stock
+90-DTB table are unchanged; only Image.gz differs from the previous image.
+
 Remaining work
 --------------
 
-Five private symbols are still disabled:
+All 11 private symbols are now accounted for:
 
-    CONFIG_NFC_PN547_I2C             nq-nci is already in CAF; stock
-                                     itself fails nfcc_hw_check
-    CONFIG_RAON_REMOTE_CTRL_SOC      [remote_ir] I2C remote controller
-    CONFIG_RGB_G0245D                qpnp_rgb_set() in leds-qpnp
-    CONFIG_MSM_BUSPM_DEV             buspm coresight (CAF source exists)
-    CONFIG_G0245D                    board selector (already enabled)
+    CONFIG_G0245D                    enabled (board selector)
+    CONFIG_RGB_G0245D                no driver needed, CAF leds-qpnp works
+    CONFIG_TOUCHSCREEN_FT8716=y      phase 3, verified
+    CONFIG_SND_SOC_TFA=y             phase 2, probe verified
+    CONFIG_TUSB320=y                 phase 1, verified
+    CONFIG_NFC_PN547_I2C=y           CAF nq-nci, HW absent on this board
+    CONFIG_FINGERPRINT_GOODIX_GF816M_GF=y  phase 4, probe verified
+    CONFIG_INPUT_LDO_MOTOR=y         phase 1, verified
+    CONFIG_RAON_REMOTE_CTRL_SOC=y    phase 5, verified
+    CONFIG_ZIGBEE_ENABLE=y           phase 1, verified
+    CONFIG_MSM_BUSPM_DEV=m           stock is a module, CAF source present
 
-Plus the machine-driver DAI wiring above, and replacing the appended stock
-90-DTB table with DTS/DTSI built from this tree.
+Still open:
+
+* TFA98xx is registered as a codec but not wired into the msm8996.c
+  machine driver DAI link; audio output is not verified.
+* Physical interaction was not exercised: finger enrolment /
+  authentication, actual touch input, and IR remote key presses all need
+  a person at the device.  Only kernel-side registration and handshakes
+  were verified.
+* The boot image still reuses the appended stock 90-DTB table.  DTS/DTSI
+  sources for this tree are not yet checked in.
+* The g0245d-cm13-caf branch is local only; nothing has been pushed.
