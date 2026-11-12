@@ -61,6 +61,7 @@
 #include <linux/pfn.h>
 #include <linux/bsearch.h>
 #include <uapi/linux/module.h>
+#include <net/wlan_builtin.h>
 #include "module-internal.h"
 
 #define CREATE_TRACE_POINTS
@@ -813,6 +814,21 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	if (strncpy_from_user(name, name_user, MODULE_NAME_LEN-1) < 0)
 		return -EFAULT;
 	name[MODULE_NAME_LEN-1] = '\0';
+
+#if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
+	/*
+	 * G0245D: the qcacld-2.0 WiFi driver is built into this kernel and
+	 * no matching binary wlan.ko exists.  Route the framework's
+	 * rmmod("wlan") request to the built-in driver's unload entry point
+	 * instead of failing with -ENOENT.  CAP_SYS_MODULE was already
+	 * checked above.
+	 */
+	if (strcmp(name, "wlan") == 0) {
+		pr_info("delete_module: routing \"wlan\" unload to the"
+			" built-in qcacld driver\n");
+		return wlan_builtin_unload();
+	}
+#endif
 
 	if (mutex_lock_interruptible(&module_mutex) != 0)
 		return -EINTR;
@@ -3343,6 +3359,76 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	return err;
 }
 
+#if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
+/*
+ * G0245D: recognise an insmod blob that carries the modinfo entry
+ * "name=wlan".  The Android framework loads WiFi via
+ * insmod("/system/lib/modules/wlan.ko"); the qcacld-2.0 driver is built
+ * into this kernel, so instead of attempting to load the stock binary
+ * module (which can never match this kernel), the request is routed to
+ * the built-in driver's kickstart load path.
+ */
+static bool blob_contains(const char *hay, size_t haylen,
+			  const char *needle, size_t needlelen)
+{
+	size_t i;
+
+	if (needlelen == 0 || haylen < needlelen)
+		return false;
+
+	for (i = 0; i + needlelen <= haylen; i++)
+		if (hay[i] == needle[0] &&
+		    memcmp(hay + i, needle, needlelen) == 0)
+			return true;
+
+	return false;
+}
+
+static bool module_blob_is_wlan(const void __user *umod, unsigned long len)
+{
+	/*
+	 * Identification tags for the wlan module blob.  The stock
+	 * qca_cld_wlan.ko carries no "name=" modinfo tag (the module name
+	 * lives in the embedded __this_module struct), so also match its
+	 * unique description.  A source-built wlan.ko still matches via
+	 * its "name=wlan" modinfo entry.
+	 */
+	static const char tag_desc[] = "description=WLAN HOST DEVICE DRIVER";
+	static const char tag_name[] = "name=wlan";
+	char buf[512];
+	size_t off = 0;
+
+	BUILD_BUG_ON(sizeof(tag_desc) > sizeof(buf));
+	BUILD_BUG_ON(sizeof(tag_name) > sizeof(buf));
+
+	if (!umod || len < sizeof(tag_desc) + 1)
+		return false;
+	/* absurd blob size: not a module the framework would send */
+	if (len > 64 * 1024 * 1024UL)
+		return false;
+
+	while (off < len) {
+		size_t n = min_t(size_t, sizeof(buf), len - off);
+		size_t copied;
+
+		copied = n - copy_from_user(buf,
+					    (const char __user *)umod + off, n);
+
+		if (blob_contains(buf, copied, tag_desc, sizeof(tag_desc)) ||
+		    blob_contains(buf, copied, tag_name, sizeof(tag_name)))
+			return true;
+
+		if (copied < 2 * sizeof(tag_desc))
+			return false;
+
+		/* keep a tail overlap so a tag spanning chunks is still seen */
+		off += copied - (2 * sizeof(tag_desc) - 1);
+	}
+
+	return false;
+}
+#endif
+
 SYSCALL_DEFINE3(init_module, void __user *, umod,
 		unsigned long, len, const char __user *, uargs)
 {
@@ -3352,6 +3438,14 @@ SYSCALL_DEFINE3(init_module, void __user *, umod,
 	err = may_init_module();
 	if (err)
 		return err;
+
+#if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
+	if (module_blob_is_wlan(umod, len)) {
+		pr_info("init_module: routing wlan.ko request to the"
+			" built-in qcacld driver\n");
+		return wlan_builtin_load();
+	}
+#endif
 
 	pr_debug("init_module: umod=%p, len=%lu, uargs=%p\n",
 	       umod, len, uargs);
