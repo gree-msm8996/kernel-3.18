@@ -3082,7 +3082,36 @@ static struct snd_soc_dai_link msm8996_common_be_dai_links[] = {
 		.be_hw_params_fixup = msm_tx_be_hw_params_fixup,
 		.ops = &msm8996_mi2s_be_ops,
 		.ignore_suspend = 1,
-	}
+	},
+#ifdef CONFIG_G0245D
+	/*
+	 * G0245D: NXP TFA98xx smart amp on the quaternary MI2S RX backend.
+	 * The stock HALO_1.2.4_K1 machine driver hard-codes this backend
+	 * dai_link; the DT sound node does NOT list the amp in asoc-codec.
+	 * ASoC binds by codec_name, which is "tfa98xx." + the i2c device
+	 * name (6-0034) produced by fmt_single_name() in soc-core.c.
+	 * Without this link the codec driver's probe is never invoked, so
+	 * tfa98xx_cnt_loadfile() never loads tfa98xx.cnt and the amp stays
+	 * silent.  Kept behind CONFIG_G0245D so other MSM8996 boards keep
+	 * the stock CAF link set.
+	 */
+	{
+		.name = LPASS_BE_QUAT_MI2S_RX,
+		.stream_name = "Quaternary MI2S Playback",
+		.cpu_dai_name = "msm-dai-q6-mi2s.3",
+		.platform_name = "msm-pcm-routing",
+		.codec_name = "tfa98xx.6-0034",
+		.codec_dai_name = "tfa98xx_codec",
+		.no_pcm = 1,
+		.dpcm_playback = 1,
+		.be_id = MSM_BACKEND_DAI_QUATERNARY_MI2S_RX,
+		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_CBS_CFS,
+		.be_hw_params_fixup = msm_be_hw_params_fixup,
+		.ops = &msm8996_mi2s_be_ops,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+	},
+#endif
 };
 
 static struct snd_soc_dai_link msm8996_tasha_be_dai_links[] = {
