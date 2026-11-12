@@ -60,7 +60,12 @@
 
 /* retry values */
 #define AREFS_TRIES 100
-#define CFSTABLE_TRIES 10
+/*
+ * G0245D: 10 retries was far too few for the MTP copy at power on
+ * (~100ms).  With a 10ms sleep per retry this gives up to ~1s, matching
+ * the stock NXP driver's patience budget.
+ */
+#define CFSTABLE_TRIES 100
 
 int tfa98xx_i2c_read(struct i2c_client *tfa98xx_client,	u8 reg, u8 *value, int len);
 int tfa98xx_bulk_write_raw(struct snd_soc_codec *codec, const u8 *data, u8 count);

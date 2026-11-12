@@ -935,11 +935,36 @@ static int tfa98xx_startup(struct tfa98xx *tfa98xx)
 		ret = tfa98xx_dsp_system_stable(tfa98xx, &status);
 		if (status)
 			break;
+		/*
+		 * G0245D: the MTP-to-I2C copy runs after power on and takes
+		 * tens of ms (MTPB busy, MTP0 still zero).  Without this
+		 * wait the poll gave up after ~2ms and the cold boot fell
+		 * into the mtp0-recovery path where the patch upload always
+		 * fails.  Matches the stock NXP driver (10ms per retry).
+		 */
+		msleep_interruptible(10);
 	}
 
 	if (tries == CFSTABLE_TRIES) {
 //su merge from old driver,for mtp0 crash.
 		pr_err("tfa98xx_dsp_system_stable Time out\n");
+		{
+			/* g0245d diag: AREFS=0x8000 AMPS=0x4000 MTPB=0x100
+			 * CLKS=0x40. CLKS comes from I2S bit clock, so a
+			 * missing CLKS means the QUAT MI2S AFE port was not
+			 * running when the cold boot started.
+			 */
+			u16 st2 = (u16)snd_soc_read(codec, TFA98XX_STATUSREG);
+			u16 sc = (u16)snd_soc_read(codec, TFA98XX_SYS_CTRL);
+			u16 m = (u16)snd_soc_read(codec, 0x84);
+			pr_err("tfa98xx diag: status=0x%04x (AREFS=%d AMPS=%d MTPB=%d CLKS=%d) sysctrl=0x%04x mtp0=0x%04x\n",
+			       st2,
+			       !!(st2 & TFA98XX_STATUSREG_AREFS_MSK),
+			       !!(st2 & TFA98XX_STATUSREG_AMPS_MSK),
+			       !!(st2 & TFA98XX_STATUSREG_MTPB_MSK),
+			       !!(st2 & TFA98XX_STATUSREG_CLKS_MSK),
+			       sc, m);
+		}
         /*
 	     * check the contents of  MTP register for non-zero,
 	     * this indicates that the subsys is ready
@@ -1056,6 +1081,7 @@ struct snd_soc_codec *codec = tfa98xx->codec;
 		ret = tfa98xx_dsp_system_stable(tfa98xx, &status);
 		if (status)
 			break;
+		msleep_interruptible(10); /* G0245D: see tfa98xx_startup() */
 	}
 
     if (tries == 0) {

@@ -493,13 +493,22 @@ static int tfa98xx_trigger(struct snd_pcm_substream *substream, int cmd,
  * ASOC controls
  */
 
+/*
+ * G0245D: the playback path must terminate in an output endpoint for
+ * DAPM to power the graph: BE stream ("Playback" stream widget, created
+ * automatically for tfa98xx_codec) -> mixer -> SPKR output pin.
+ * Without the SPKR endpoint the graph had no terminal node and never
+ * fully powered up when the QUAT MI2S RX backend stream started.
+ */
 static const struct snd_soc_dapm_widget tfa98xx_dapm_widgets[] = {
 	SND_SOC_DAPM_INPUT("I2S1"),
 	SND_SOC_DAPM_MIXER("NXP Output Mixer", SND_SOC_NOPM, 0, 0, NULL, 0),
+	SND_SOC_DAPM_OUTPUT("SPKR"),
 };
 
 static const struct snd_soc_dapm_route tfa98xx_dapm_routes[] = {
 	{"NXP Output Mixer", NULL, "Playback"},
+	{"SPKR", NULL, "NXP Output Mixer"},
 };
 
 

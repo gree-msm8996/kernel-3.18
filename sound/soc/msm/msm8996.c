@@ -1344,6 +1344,92 @@ static struct snd_soc_ops msm8996_mi2s_be_ops = {
 	.shutdown = msm8996_mi2s_snd_shutdown,
 };
 
+#ifdef CONFIG_G0245D
+/*
+ * G0245D: the TFA9890 smart amp on the QUAT MI2S RX bus needs its LPASS
+ * clocks explicitly enabled (the stock HALO_1.2.4_K1 machine driver does
+ * this in msm8996_mi2s_snd_startup()).  The generic CAF .startup only
+ * handles the TERTIARY MI2S TX clock, so without this the amp never sees
+ * BCK/MCLK, its DSP subsystem never leaves MTP-busy and the cold boot
+ * times out ("mtp0 error").  48kHz/16-bit stereo I2S -> 1.536MHz BCK,
+ * MCLK 12.288MHz (qcom,msm-mi2s-ext-mclk in the board DT).
+ */
+static struct afe_clk_set g0245d_quat_mi2s_clk = {
+	AFE_API_VERSION_I2S_CONFIG,
+	Q6AFE_LPASS_CLK_ID_QUAD_MI2S_IBIT,
+	Q6AFE_LPASS_IBIT_CLK_1_P536_MHZ,
+	Q6AFE_LPASS_CLK_ATTRIBUTE_COUPLE_NO,
+	Q6AFE_LPASS_CLK_ROOT_DEFAULT,
+	0,
+};
+
+static struct afe_clk_set g0245d_quat_mi2s_mclk = {
+	AFE_API_VERSION_I2S_CONFIG,
+	Q6AFE_LPASS_CLK_ID_MCLK_3,
+	12288000,
+	Q6AFE_LPASS_CLK_ATTRIBUTE_COUPLE_NO,
+	Q6AFE_LPASS_CLK_ROOT_DEFAULT,
+	0,
+};
+
+static atomic_t g0245d_quat_mi2s_rsc_ref = ATOMIC_INIT(0);
+
+static int g0245d_quat_mi2s_startup(struct snd_pcm_substream *substream)
+{
+	int ret;
+
+	pr_debug("%s: substream = %s  stream = %d\n", __func__,
+		 substream->name, substream->stream);
+
+	if (atomic_inc_return(&g0245d_quat_mi2s_rsc_ref) == 1) {
+		g0245d_quat_mi2s_mclk.enable = 1;
+		ret = afe_set_lpass_clock_v2(AFE_PORT_ID_QUATERNARY_MI2S_RX,
+					     &g0245d_quat_mi2s_mclk);
+		if (ret < 0)
+			pr_err("%s: afe quat mclk failed, err:%d\n",
+			       __func__, ret);
+
+		g0245d_quat_mi2s_clk.enable = 1;
+		ret = afe_set_lpass_clock_v2(AFE_PORT_ID_QUATERNARY_MI2S_RX,
+					     &g0245d_quat_mi2s_clk);
+		if (ret < 0)
+			pr_err("%s: afe quat bit-clock failed, err:%d\n",
+			       __func__, ret);
+	}
+
+	return 0;
+}
+
+static void g0245d_quat_mi2s_shutdown(struct snd_pcm_substream *substream)
+{
+	int ret;
+
+	pr_debug("%s: substream = %s  stream = %d\n", __func__,
+		 substream->name, substream->stream);
+
+	if (atomic_dec_return(&g0245d_quat_mi2s_rsc_ref) == 0) {
+		g0245d_quat_mi2s_clk.enable = 0;
+		ret = afe_set_lpass_clock_v2(AFE_PORT_ID_QUATERNARY_MI2S_RX,
+					     &g0245d_quat_mi2s_clk);
+		if (ret < 0)
+			pr_err("%s: afe quat bit-clock disable failed, err:%d\n",
+			       __func__, ret);
+
+		g0245d_quat_mi2s_mclk.enable = 0;
+		ret = afe_set_lpass_clock_v2(AFE_PORT_ID_QUATERNARY_MI2S_RX,
+					     &g0245d_quat_mi2s_mclk);
+		if (ret < 0)
+			pr_err("%s: afe quat mclk disable failed, err:%d\n",
+			       __func__, ret);
+	}
+}
+
+static struct snd_soc_ops g0245d_quat_mi2s_be_ops = {
+	.startup = g0245d_quat_mi2s_startup,
+	.shutdown = g0245d_quat_mi2s_shutdown,
+};
+#endif
+
 static int msm_slim_5_rx_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 					    struct snd_pcm_hw_params *params)
 {
@@ -3107,7 +3193,7 @@ static struct snd_soc_dai_link msm8996_common_be_dai_links[] = {
 		.be_id = MSM_BACKEND_DAI_QUATERNARY_MI2S_RX,
 		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_CBS_CFS,
 		.be_hw_params_fixup = msm_be_hw_params_fixup,
-		.ops = &msm8996_mi2s_be_ops,
+		.ops = &g0245d_quat_mi2s_be_ops,
 		.ignore_suspend = 1,
 		.ignore_pmdown_time = 1,
 	},
