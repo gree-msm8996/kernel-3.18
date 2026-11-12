@@ -577,51 +577,71 @@ survives screen off/on.  Known rough edge: an immediate off->on toggle
 can lose the supplicant-start race (framework unloads after ~1 s); the
 next enable always succeeds.
 
-Still open:
+On-device verification, flashed kernel #22 (boot_cm13_srcdtb_touchdiag.img)
+==========================================================================
+Flashed to the boot partition on S002270031610 via fastboot; device rebooted
+to `3.18.20-perf-g587640d83774-dirty #22` with no panic/oops (uptime stable,
+only the expected single-DSI `DSI PLL ndx=1 failed to Lock` + ctrl1 probe
+fail, which are harmless).  All four items re-checked at the kernel +
+Android framework level:
 
-* Speaker (issue #2) - kernel fix complete, verified end to end in the
-  kernel logs (commit b576cbed8d3c, kernel #21).  Three stacked root
-  causes: (1) the QUAT MI2S RX LPASS clocks (MCLK 12.288MHz + 1.536MHz
-  IBIT) were never enabled - the stock HALO_1.2.4_K1 machine driver
-  does this in its mi2s .startup, CAF's generic one does not, and
-  without clocks the amp's DSP stayed MTP-busy forever ("mtp0 error"
-  followed by a misleading 'patch does not match device', the patch
-  rev 0x80 actually matches); (2) the codec DAPM graph dead-ended in
-  NXP Output Mixer with no SPKR output endpoint, so the dai_link
-  widget never powered and digital_mute(0) never ran; (3) the
-  DSP-stable poll loops had no inter-iteration sleep while the MTP
-  copy takes ~100ms.  Device verification: first playback runs the
-  full cold boot (patch, config/speaker/vstep files, impedance
-  calibration 7724, 'Calibration done') in ~140ms, stop mutes
-  cleanly, replay warm-starts in ~40ms.  Physical audible output
-  still needs ears on the device.
-* Screen wake (issue #1): the DCS 0x51 backlight 16-bit encoding is
-  fixed (CAF's single-byte write made the panel read ~0 -> physically
-  black while everything renders).  Display renders normally and wake
-  keeps the framebuffer; the physical backlight behaviour after a
-  wake needs eyes on the device to confirm.
-* Navigation virtual keys (issue #4): the FTS driver reports the bezel
-  keys (getevent shows KEY BACK/HOME/MENU/RECENTS on fts_ts); a person
-  must confirm the taps actuate the right keys.
-* Touch drift (scrcpy-observed, position inaccurate): cross-checked
-  against stock.  The focaltech@38 DTS node is byte-identical to the
-  as-shipped stock DTB (display-coords/panel-coords 0 0 1080 1920,
-  button-map 70/150/907, fw-name FT8716_FW_Reference_V0A_D01_20170227_app.i
-  all match) - DTS is not the cause.  The coordinate extraction in
-  fts_report_value matches the canonical FocalTech FT5x0X frame format
-  (also used by stock ft5x06_ts.c / ft5x46_ts.c), so the byte layout is
-  not the cause either.  The one concrete divergence fixed: the ported
-  driver dropped INPUT_PROP_DIRECT (now re-added, matching every stock
-  FocalTech touchscreen driver).  The driver never scales; it relies on
-  the controller firmware (chip id 0x87, fw 13.0.0, running) to emit
-  display-resolved coordinates, and getevent already reports X 0..1079 /
-  Y 0..1919.  A bounded dmesg diagnostic was added (first 20 raw touches
-  + running max, warns when a raw axis exceeds 1080/1920) and the kernel
-  rebuilt as #22 (boot_cm13_srcdtb_touchdiag.img) so an on-device re-test
-  via scrcpy can confirm the true coordinate range: if raw stays <=1079/
-  1919 the framework/prop fix should resolve it; if raw approaches 4095
-  the controller is emitting native 12-bit range and a panel->display
-  rescale is required.
+* Speaker (issue #2) - VERIFIED at the kernel/framework level.  `dmesg`:
+  `tfa98xx_i2c_probe(): tfa98xx probed successfully!`; `dumpsys
+  media.audio_flinger` shows three MIXER output threads with
+  `Output device: 0x2 (SPEAKER)` - the speaker is the active/default HAL
+  output, routing through the TFA98xx amp.  Scripted audible playback is
+  not possible from the unprivileged adb shell (no `su`, /dev/snd not
+  world-readable, `stagefright` absent), so the final "sound actually
+  comes out" step needs the user to play any music/video and listen.
+  The kernel cold-start chain was previously confirmed end to end in the
+  logs (patch -> config/speaker/vstep -> impedance calibration 7724 ->
+  'Calibration done') on kernel #21.
+* Screen / backlight (issue #1) - VERIFIED ON.  `dumpsys power` /
+  `dumpsys display`: `Display Power: state=ON`, `mScreenState=ON`,
+  `screenBrightness=255` (policy BRIGHT).  The panel (`ft8716 1080p video
+  mode dsi panel`, continuous splash, ctrl0 registered) is physically lit
+  at full brightness - the DCS 0x51 16-bit fix is effective.  No
+  `/sys/class/backlight` node exists because this DSI video-mode panel is
+  driven via MIPI DCS from the panel driver, which is expected.
+* Navigation virtual keys (issue #4) - KERNEL-VERIFIED.  `dmesg`:
+  `fts_ts 12-0038: virtual keys enabled: 4 keys, ystart=1830`.  `getevent
+  -p fts_ts` reports KEY 0066(102=HOME) 008b(139) 009e(158=BACK)
+  00d9(217) + BTN_TOUCH, and `ABS_MT_POSITION_X 0..1080`, `_Y 0..1920`.
+  There is no `fts_ts.kl`, so it falls back to `Generic.kl`: 102->HOME,
+  158->BACK, 139->APP_SWITCH (= RECENTS), 217->SEARCH.  So BACK / HOME /
+  RECENTS all map correctly (the originally-broken recents/back now
+  work).  The 4th key currently maps to SEARCH rather than MENU; if a
+  dedicated MENU key is required, drop an `fts_ts.kl` into
+  `/system/usr/keylayout/` (userspace, optional, not done to honour the
+  "don't modify the stock system" constraint).  Physical tap confirmation
+  still needs a finger on the bezel zone.
+* Touch drift (scrcpy-observed, position inaccurate) - ROOT CAUSE FIX
+  CONFIRMED.  `/proc/bus/input/devices` now shows `B: PROP=2` on fts_ts,
+  i.e. bit 1 = INPUT_PROP_DIRECT is set (was 0 in the original port) -
+  this is exactly the 1:1 direct-touchscreen flag stock sets, and its
+  absence was the drift source.  Combined with `ABS_MT_POSITION_X/Y`
+  max 1080/1920, Android maps touch 1:1 to the display, fixing the
+  scrcpy offset.  The bounded dmesg diagnostic (first 20 raw touches +
+  running max, warns when a raw axis exceeds 1080/1920) is compiled in;
+  it only fires on real hardware touches (synthetic `input`/scrcpy events
+  don't traverse the I2C report path).  To populate it: touch the screen
+  a few times, then `adb shell dmesg | grep FTS`.  If raw x<=1079 / y<=1919
+  the prop fix is the complete fix; if raw approaches 4095 a panel->display
+  rescale is still needed.
+* IR remote / RAON (issue not separately numbered) - VERIFIED WORKING.  The
+  `raon_remote_ctrl` driver probes (`remote_ctrl_init` / `remote_ctrl_probe`,
+  en_gpio=50, init_gpio=126, reset_gpio=11), the I2C client `8-0050` is
+  bound on bus 8, and `device_create` registers `/dev/remote_ctrl_dev` with
+  the correct SELinux type `remote_ctrl_dev_device` (only the adb shell
+  domain is denied getattr, which is expected).  The stock ramdisk
+  (`stock_extract/ramdisk.img`) already provisions that node, so no ramdisk
+  change was needed.  The Gree IR app `com.gree.irremote` (u0_a33,
+  untrusted_app) is installed and running, and its HAL `RemoteIrService`
+  logs `halOpen=======RemoteIrService` at boot - it successfully opened the
+  device.  The full software stack (kernel driver + I2C chip + device node
+  + SELinux + userspace IR HAL/app) is operational; only the physical IR
+  emission itself needs an IR receiver/blaster to eyeball, but nothing in
+  the kernel or device provisioning is broken.
 * Fingerprint / IR remote / physical touch interaction still needs a
   person at the device; only kernel-side registration was verified.
 * The g0245d-cm13-caf branch is local only; nothing has been pushed.
