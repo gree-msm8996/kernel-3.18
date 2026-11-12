@@ -37,6 +37,22 @@
 #include <linux/regulator/consumer.h>
 #include <linux/pinctrl/consumer.h>
 
+/*
+ * Touch coordinate diagnostic aid (G0245D drift investigation).
+ *
+ * The FT8716 may report either display-resolved coordinates (0..xres-1 /
+ * 0..yres-1, i.e. ~0..1079 / 0..1919 for this 1080x1920 panel) or raw
+ * native 12-bit coordinates (up to 0..4095) depending on how the controller
+ * is initialised.  A raw range reported against an input device whose ABS max
+ * is 1080/1920 makes Android scale the point way off-screen -> the "drift"
+ * symptom.  These counters let a scrcpy re-test surface the true range from
+ * dmesg so the exact fix (range scaling vs axis/prop) can be applied.
+ */
+static unsigned int fts_dbg_log_count;
+static unsigned int fts_dbg_max_x;
+static unsigned int fts_dbg_max_y;
+static bool fts_dbg_range_warn;
+
 #define FTS_DRIVER_NAME		"fts_ts"
 #define FTS_MAX_TOUCHES		10
 #define FTS_PACKET_LEN		63
@@ -228,6 +244,37 @@ static void fts_report_value(struct fts_ts_data *data, const u8 *buf)
 		event[n] = evt;
 		x[n] = ((p[0] & 0x0f) << 8) | p[1];
 		y[n] = ((p[2] & 0x0f) << 8) | p[3];
+
+		/* --- drift diagnostic (G0245D) --- */
+		if (fts_dbg_log_count < 20) {
+			dev_info(&data->client->dev,
+				 "FTS raw touch[%u] id=%u x=%u y=%u\n",
+				 fts_dbg_log_count, id, x[n], y[n]);
+			fts_dbg_log_count++;
+		}
+		if (x[n] > fts_dbg_max_x) {
+			fts_dbg_max_x = x[n];
+			dev_info(&data->client->dev,
+				 "FTS observed max x=%u (display max 1080)\n",
+				 x[n]);
+		}
+		if (y[n] > fts_dbg_max_y) {
+			fts_dbg_max_y = y[n];
+			dev_info(&data->client->dev,
+				 "FTS observed max y=%u (display max 1920)\n",
+				 y[n]);
+		}
+		if (!fts_dbg_range_warn &&
+		    (fts_dbg_max_x > 1080 || fts_dbg_max_y > 1920)) {
+			fts_dbg_range_warn = true;
+			dev_warn(&data->client->dev,
+				 "FTS coordinate range EXCEEDS display resolution "
+				 "(max x=%u y=%u) -- controller reports native "
+				 "12-bit range, needs scaling to display-coords\n",
+				 fts_dbg_max_x, fts_dbg_max_y);
+		}
+		/* --- end diagnostic --- */
+
 		press = p[4];
 		sz = p[5] >> 4;
 		pressure[n] = press ? press : 1;
@@ -543,6 +590,16 @@ static int fts_input_init(struct fts_ts_data *data)
 	__set_bit(EV_ABS, input->evbit);
 	__set_bit(EV_KEY, input->evbit);
 	input_set_capability(input, EV_KEY, BTN_TOUCH);
+
+	/*
+	 * INPUT_PROP_DIRECT marks the device as a direct touchscreen whose
+	 * axes map 1:1 onto the screen.  The stock FocalTech drivers
+	 * (ft5x06_ts.c, ft5x46_ts.c) all set this; it was dropped in the
+	 * G0245D port and can make the Android input stack mishandle the
+	 * coordinate mapping (drift when the pointer is mapped through a
+	 * non-direct device profile).
+	 */
+	__set_bit(INPUT_PROP_DIRECT, input->propbit);
 
 	input_mt_init_slots(input, pdata->num_max_touches, 0);
 	input_set_abs_params(input, ABS_MT_POSITION_X,

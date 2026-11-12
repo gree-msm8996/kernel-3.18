@@ -603,6 +603,25 @@ Still open:
 * Navigation virtual keys (issue #4): the FTS driver reports the bezel
   keys (getevent shows KEY BACK/HOME/MENU/RECENTS on fts_ts); a person
   must confirm the taps actuate the right keys.
+* Touch drift (scrcpy-observed, position inaccurate): cross-checked
+  against stock.  The focaltech@38 DTS node is byte-identical to the
+  as-shipped stock DTB (display-coords/panel-coords 0 0 1080 1920,
+  button-map 70/150/907, fw-name FT8716_FW_Reference_V0A_D01_20170227_app.i
+  all match) - DTS is not the cause.  The coordinate extraction in
+  fts_report_value matches the canonical FocalTech FT5x0X frame format
+  (also used by stock ft5x06_ts.c / ft5x46_ts.c), so the byte layout is
+  not the cause either.  The one concrete divergence fixed: the ported
+  driver dropped INPUT_PROP_DIRECT (now re-added, matching every stock
+  FocalTech touchscreen driver).  The driver never scales; it relies on
+  the controller firmware (chip id 0x87, fw 13.0.0, running) to emit
+  display-resolved coordinates, and getevent already reports X 0..1079 /
+  Y 0..1919.  A bounded dmesg diagnostic was added (first 20 raw touches
+  + running max, warns when a raw axis exceeds 1080/1920) and the kernel
+  rebuilt as #22 (boot_cm13_srcdtb_touchdiag.img) so an on-device re-test
+  via scrcpy can confirm the true coordinate range: if raw stays <=1079/
+  1919 the framework/prop fix should resolve it; if raw approaches 4095
+  the controller is emitting native 12-bit range and a panel->display
+  rescale is required.
 * Fingerprint / IR remote / physical touch interaction still needs a
   person at the device; only kernel-side registration was verified.
 * The g0245d-cm13-caf branch is local only; nothing has been pushed.
