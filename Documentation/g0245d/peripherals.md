@@ -579,12 +579,22 @@ next enable always succeeds.
 
 Still open:
 
-* Speaker (issue #2): the machine driver now carries the hard-wired
-  TFA98xx BE dai_link on QUAT MI2S (CONFIG_G0245D), so `tfa98xx_probe`
-  runs and `tfa98xx.cnt` can download.  The codec-side DAPM graph
-  (`SpkrLeft IN` / `SpkrRight IN` / `SPKR` widgets that msm8996.c's
-  routes expect) is still missing from sound/soc/codecs/tfa98/tfa98xx.c,
-  so audio output is not verified.
+* Speaker (issue #2) - kernel fix complete, verified end to end in the
+  kernel logs (commit b576cbed8d3c, kernel #21).  Three stacked root
+  causes: (1) the QUAT MI2S RX LPASS clocks (MCLK 12.288MHz + 1.536MHz
+  IBIT) were never enabled - the stock HALO_1.2.4_K1 machine driver
+  does this in its mi2s .startup, CAF's generic one does not, and
+  without clocks the amp's DSP stayed MTP-busy forever ("mtp0 error"
+  followed by a misleading 'patch does not match device', the patch
+  rev 0x80 actually matches); (2) the codec DAPM graph dead-ended in
+  NXP Output Mixer with no SPKR output endpoint, so the dai_link
+  widget never powered and digital_mute(0) never ran; (3) the
+  DSP-stable poll loops had no inter-iteration sleep while the MTP
+  copy takes ~100ms.  Device verification: first playback runs the
+  full cold boot (patch, config/speaker/vstep files, impedance
+  calibration 7724, 'Calibration done') in ~140ms, stop mutes
+  cleanly, replay warm-starts in ~40ms.  Physical audible output
+  still needs ears on the device.
 * Screen wake (issue #1): the DCS 0x51 backlight 16-bit encoding is
   fixed (CAF's single-byte write made the panel read ~0 -> physically
   black while everything renders).  Display renders normally and wake
