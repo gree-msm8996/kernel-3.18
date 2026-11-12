@@ -9,7 +9,6 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
-
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -1375,7 +1374,6 @@ static int qpnp_wled_parse_dt(struct qpnp_wled *wled)
 	const char *temp_str;
 	u32 temp_val;
 	int rc, i;
-	u8 *strings;
 
 	wled->cdev.name = "wled";
 	rc = of_property_read_string(spmi->dev.of_node,
@@ -1595,10 +1593,35 @@ static int qpnp_wled_parse_dt(struct qpnp_wled *wled)
 		for (i = 0; i < wled->num_strings; i++)
 			wled->strings[i] = i;
 	} else {
-		wled->num_strings = temp_val;
-		strings = prop->value;
-		for (i = 0; i < wled->num_strings; ++i)
-			wled->strings[i] = strings[i];
+		/*
+		 * G0245D fix: the stock DT encodes the string list as a
+		 * big-endian integer, e.g. <0x10203> means strings {1,2,3}.
+		 * of_find_property() returns the property length in BYTES,
+		 * which this code mistook for the string count -- so the
+		 * 4 bytes became strings {0,1,2,3} and current sink 0 (not
+		 * wired on this board) was enabled too.  Skip the big-endian
+		 * zero padding and use the remaining bytes as string ids,
+		 * matching the stock kernel's 3-string / 0xe0 sink mask.
+		 * NOTE: WLED is not this panel's backlight (it is controlled
+		 * by DCS 0x51), but keep the parse correct anyway.
+		 */
+		const u8 *vals = prop->value;
+		int start = 0;
+
+		while (start < temp_val && vals[start] == 0)
+			start++;
+		wled->num_strings = temp_val - start;
+		if (wled->num_strings == 0 ||
+			wled->num_strings > QPNP_WLED_MAX_STRINGS) {
+			dev_err(&spmi->dev,
+				"Invalid strings encoding, use default");
+			wled->num_strings = QPNP_WLED_MAX_STRINGS;
+			for (i = 0; i < wled->num_strings; i++)
+				wled->strings[i] = i;
+		} else {
+			for (i = 0; i < wled->num_strings; ++i)
+				wled->strings[i] = vals[start + i];
+		}
 	}
 
 	wled->ovp_irq = spmi_get_irq_byname(spmi, NULL, "ovp-irq");

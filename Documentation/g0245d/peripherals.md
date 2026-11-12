@@ -645,6 +645,10 @@ Android framework level:
 Kernel #23 (69586942cc50, boot_cm13_stock90_blfix.img) - backlight root
 cause and button-commit revert
 ==========================================================================
+NOTE: the "real root cause: bklt_en_gpio" claim in this section is
+SUPERSEDED and WRONG.  See the "Kernel #31" section below: on a stock
+kernel with a confirmed-lit screen gpio-1020 is "in hi", i.e. the stock
+kernel never drives it.  Kept for the historical record only.
 Backlight (issue #1, "screen completely black / unpowered"):
 
 * The DCS 0x51 encoding shipped in 7cc158e3b4ef is CORRECT - verified
@@ -690,3 +694,110 @@ Button commit revert (user request: remove it from the log entirely):
 * Fingerprint / IR remote / physical touch interaction still needs a
   person at the device; only kernel-side registration was verified.
 * The g0245d-cm13-caf branch is local only; nothing has been pushed.
+
+Kernel #31 (boot_cm13_blfinal.img) - backlight: DCS 0x53 BCTRL replay
+==========================================================================
+Question: stock kernel + stock Android = LIT; TWRP kernel (2017-04-25
+CAF build) = LIT; our kernels #23..#29 + Android = completely dark, no
+glow at all.  Everything below was done without a person at the device
+(boot logs / sysfs / debugfs / static binary comparison only).
+
+What was ruled out (evidence):
+* Device tree: extracted all appended DTBs from both the TWRP kernel and
+  our kernel - 90 DTBs each, 90/90 pairs byte-identical (md5).  Same
+  panel node, same qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs",
+  same bl-min=1 / bl-max=0x3b9(953), same on/off command blobs.
+* DCS 0x51 encoding: stock QFIL/vmlinux mdss_dsi_panel_bklt_dcs
+  (0xffffffc00053ae84) uses a static backlight_cmd at 0xffffffc001874ac8
+  with DTYPE_DCS_LWRITE / dlen=3 / payload {0x51,h,l}, computes
+  h=(level-30)>>2, l=(level-30)&3, and SKIPS the write for level<=30.
+  The TWRP kernel binary contains the identical descriptor at the same
+  address.  cmdreq.flags = 0x6 = CMD_REQ_COMMIT(0x2)|CMD_CLK_CTRL(0x4)
+  in both.  #28 (two-param) and #29 (LWRITE + one param) were both dark,
+  so encoding is not the cause; #29 was in fact a never-tested hybrid
+  (LWRITE with a 2-byte payload, neither stock nor CAF).
+* WLED string-list parsing: of_find_property() returns a BYTE length;
+  stock DT <0x10203> means strings {1,2,3} but CAF enabled 4 sinks
+  (0xf0).  Fixed to 3 (0xe0).  TWRP lights the screen with sink=0xf0
+  and wled/brightness=0, so WLED is NOT this panel's backlight - it is
+  panel-internal, controlled by DCS 0x51.  The parse fix is kept for
+  correctness but is not the root cause.
+* bklt_en GPIO: on the stock kernel WITH A LIT SCREEN,
+  /sys/kernel/debug/gpio reports `gpio-1020 (bklt_enable) in hi` - an
+  INPUT, i.e. stock never drives it.  Our #23..#30 hack forced it to
+  `out hi` based on a misread of the stock bl_ctrl disassembly (that
+  one-shot branch is gated by a global flag that is zero at boot).
+  The hack was removed.
+* Voltage rails (vddio/lab/ibb, hardware VREG_OK polls), DSI PLL,
+  continuous-splash hand-off branches, panel status readback (0x0a ->
+  0x9c), and the whole boot display path were already verified earlier
+  and are identical to stock.
+
+What the stock kernel actually has that we do not (root cause direction):
+* /sys/kernel/debug/mdss_panel_fb0/intf0/dsi_ctrl_pdata/dsi_on_cmd on
+  the running stock kernel starts with:
+      05 01 00 00 78 00 02 11 00        (0x11 sleep out)
+      15 01 00 00 01 00 02 53 2c        (0x53 Write Control Display,
+                                          BCTRL=1 + dimming, wait=1)
+      05 01 00 00 05 00 02 29 00        (0x29 display on)
+      15 01 00 00 01 00 02 55 01        (0x55 CABC, wait=1)
+  BCTRL = 0 makes the panel ignore every DCS 0x51 brightness write.
+  Other panel nodes in the same DTB pair `0x51 ff` with `0x53 24`, and
+  their off-command starts with `0x53 20` (BCTRL off) - so 0x53 is the
+  backlight-control gate on this panel family.
+* Our kernel takes mdss_dsi_on()'s "panel already on (interactive)"
+  shortcut on the continuous-splash hand-off (confirmed by boot traces),
+  so on_cmds are NEVER sent; the BCTRL state inherited from LK is not
+  the one the stock display stack ends up with.  Every 0x51 write is
+  therefore silently ignored - which explains why changing the encoding,
+  driving bklt_en, fixing WLED and forcing brightness 255 all had zero
+  effect while the panel still answers 0x0a with 0x9c.
+
+Fix (kernel #31, boot_cm13_blfinal.img):
+* mdss_dsi_panel.c: on the first non-zero backlight update, replay the
+  two on_cmds that gate 0x51, byte-for-byte as read from the stock
+  debugfs (DTYPE_DCS_WRITE1, last=1, wait=1, dlen=2, LP mode, matching
+  qcom,mdss-dsi-on-command-state = "dsi_lp_mode").  Sending the full
+  on_cmds on a live panel would re-issue sleep-out/display-on and all
+  FT8716 vendor register banks; these two short writes are idempotent.
+* Restore bklt_dcs to the exact stock/TWRP descriptor and behaviour,
+  including `if (level <= 30) return;` (skip, not clamp to 30).
+* Remove the bklt_en one-shot GPIO hack entirely.
+* Remove ALL G0245D-TRACE instrumentation and the three `#define DEBUG`
+  from mdss_dsi_panel.c / mdss_fb.c / leds-qpnp-wled.c.  Keep the WLED
+  string-list parse fix (with a corrected comment) and the dtc yylloc
+  build fixes.
+* Only one permanent pr_info remains: the one-shot "replayed backlight
+  control on_cmds" confirmation.
+
+On-device verification of #31:
+* `#31` boots normally, no panic; `[ 11.117873] mdss_dsi_panel:
+  G0245D replayed backlight control on_cmds (DCS 0x53 0x2c / 0x55 0x01)`.
+* `gpio-1020 (bklt_enable) in hi` - now IDENTICAL to the lit stock kernel.
+* `panel_status=alive`; msm_fb_type = "mipi dsi video panel";
+  /sys/class/leds/lcd-backlight/brightness tracks Android (102 at auto).
+* Our kernel's dsi_on_cmd debugfs output is byte-for-byte identical to
+  stock's, so the replay packets match the DT exactly.
+
+Limits of the unattended verification / what still needs eyes:
+* Physical light output could NOT be measured remotely.  The RPR0521
+  ambient light sensor reads 0.0 lux even on the stock kernel WITH A LIT
+  SCREEN (ALS is shielded from the panel's own light), so ALS cannot be
+  used as a proxy.  Battery current_now is too coarse / charge-controller
+  dominated to show a clean 0 vs 255 difference (A/B tested on both
+  kernels).  No root on the Android build (adbd cannot run as root, no su),
+  so the led sysfs and dsi debugfs files are read-only here.
+* => The user must confirm visually after waking.  If the screen is STILL
+  dark, the next step is to replay the FULL on_cmds list (ctrl_pdata->
+  on_cmds, LP mode) at the hand-off instead of just 0x53/0x55, or add a
+  temporary DCS 0x54 (Read Control Display) readback through
+  mdss_dsi_read_status() to check whether BCTRL actually latched.
+* A kernel+TWRP-ramdisk hybrid image was built for the kernel/userspace
+  bisect (work/hybrid/boot_twrp_29_recovery.img).  The earlier hybrid
+  files were malformed: the builder omitted the 8-byte `ANDROID!` magic,
+  so fastboot rejected them with "image is not a boot image".  The device
+  has a dedicated recovery partition; no hybrid was ever flashed, and the
+  recovery partition was left untouched.
+* Partition state at hand-off: boot = #31 (boot_cm13_blfinal.img),
+  recovery = untouched stock TWRP.  The stock boot.img was flashed once
+  as a lit-screen control and then overwritten by #31.

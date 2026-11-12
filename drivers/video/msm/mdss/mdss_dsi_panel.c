@@ -195,6 +195,61 @@ static struct dsi_cmd_desc backlight_cmd = {
 	led_pwm1
 };
 
+/*
+ * G0245D FT8716: the stock DTB on-command sequence programs DCS 0x53
+ * (Write Control Display) with 0x2c (BCTRL + display dimming on) and
+ * 0x55 (CABC) with 0x01.  With BCTRL = 0 the panel ignores every DCS
+ * 0x51 brightness write, so the display stays completely dark even
+ * though the DSI link, the 0x0a status readback and all supply rails
+ * are alive.
+ *
+ * This board boots through a continuous-splash hand-off: LK has already
+ * brought the panel up, so mdss_dsi_on() takes the "panel already on
+ * (interactive)" shortcut and the kernel never sends on_cmds.  Replay
+ * just these two control commands once, on the first non-zero backlight
+ * update.  Sending the full on_cmds list here would re-issue sleep-out,
+ * display-on and vendor register banks on a live panel; these two
+ * short writes are idempotent and are the only ones that gate 0x51.
+ * Encodings are byte-for-byte the two entries actually reported by the
+ * running stock kernel in
+ * /sys/kernel/debug/mdss_panel_fb0/intf0/dsi_ctrl_pdata/dsi_on_cmd:
+ *   15 01 00 00 01 00 02 53 2c
+ *   15 01 00 00 01 00 02 55 01
+ * (on-command-state = "dsi_lp_mode", wait = 1 ms).
+ */
+static char g0245d_ctrl_display[] = {0x53, 0x2c};
+static char g0245d_cabc_ctrl[] = {0x55, 0x01};
+static struct dsi_cmd_desc g0245d_bl_ctrl_cmds[] = {
+	{{DTYPE_DCS_WRITE1, 1, 0, 0, 1, sizeof(g0245d_ctrl_display)},
+		g0245d_ctrl_display},
+	{{DTYPE_DCS_WRITE1, 1, 0, 0, 1, sizeof(g0245d_cabc_ctrl)},
+		g0245d_cabc_ctrl},
+};
+static bool g0245d_bl_ctrl_sent;
+
+static void g0245d_panel_backlight_ctrl_init(
+		struct mdss_dsi_ctrl_pdata *ctrl)
+{
+	struct dcs_cmd_req cmdreq;
+	int i;
+
+	if (g0245d_bl_ctrl_sent)
+		return;
+	g0245d_bl_ctrl_sent = true;
+
+	for (i = 0; i < ARRAY_SIZE(g0245d_bl_ctrl_cmds); i++) {
+		memset(&cmdreq, 0, sizeof(cmdreq));
+		cmdreq.cmds = &g0245d_bl_ctrl_cmds[i];
+		cmdreq.cmds_cnt = 1;
+		cmdreq.flags = CMD_REQ_COMMIT | CMD_CLK_CTRL | CMD_REQ_LP_MODE;
+		cmdreq.rlen = 0;
+		cmdreq.cb = NULL;
+		mdss_dsi_cmdlist_put(ctrl, &cmdreq);
+	}
+	pr_info("mdss_dsi_panel: G0245D replayed backlight control on_cmds "
+		"(DCS 0x53 0x2c / 0x55 0x01)\n");
+}
+
 static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 {
 	struct dcs_cmd_req cmdreq;
@@ -209,14 +264,17 @@ static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 	pr_debug("%s: level=%d\n", __func__, level);
 
 	/*
-	 * G0245D FT8716 backlight is driven over DSI by DCS 0x51 with a
-	 * 16-bit value. The stock kernel encodes (level-30) as:
-	 *   high byte = (level-30) >> 2, low byte = (level-30) & 3.
-	 * CAF only sent a single byte, which the panel misinterprets as
-	 * ~0 => backlight stays dark. Levels <= 30 turn the backlight off.
+	 * G0245D FT8716: byte-for-byte behaviour of the stock (QFIL)
+	 * mdss_dsi_panel_bklt_dcs, confirmed by disassembly at
+	 * 0xffffffc00053ae84 and by the static backlight_cmd at
+	 * 0xffffffc001874ac8 (DTYPE_DCS_LWRITE, dlen=3).  Stock encodes
+	 * (level-30) as high byte = (level-30) >> 2, low byte =
+	 * (level-30) & 3, and SKIPS the write entirely for level <= 30.
+	 * The TWRP (2017-04-25) kernel that lights this panel has the
+	 * identical command descriptor, so keep it exactly.
 	 */
 	if (level <= 30)
-		level = 30;
+		return;
 	led_pwm1[0] = 0x51;
 	led_pwm1[1] = (unsigned char)((level - 30) >> 2);
 	led_pwm1[2] = (unsigned char)((level - 30) & 3);
@@ -643,17 +701,6 @@ static void mdss_dsi_panel_switch_mode(struct mdss_panel_data *pdata,
 	mdss_dsi_panel_cmds_send(ctrl_pdata, pcmds, flags);
 }
 
-/*
- * G0245D: the panel boots through a continuous splash hand-off, so
- * mdss_dsi_panel_on() -- the only place CAF drives bklt_en_gpio high --
- * never runs.  With the backlight-enable GPIO left alone the panel's
- * backlight boost converter stays unpowered and the display is dark no
- * matter what DCS 0x51 says.  Stock (QFIL/vmlinux,
- * mdss_dsi_panel_bl_ctrl) drives bklt_en_gpio high exactly once on the
- * first non-zero backlight update; mirror that here.
- */
-static bool g0245d_bklt_gpio_driven;
-
 static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 							u32 bl_level)
 {
@@ -678,18 +725,14 @@ static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 		bl_level = pdata->panel_info.bl_min;
 
 	/*
-	 * G0245D: one-shot backlight enable.  The first non-zero
-	 * backlight update drives qcom,platform-bklight-en-gpio high;
-	 * without it the continuous-splash boot path leaves the boost
-	 * converter off and the screen stays black.
+	 * The 0x51 brightness write is ignored until BCTRL is enabled.
+	 * Deliberately do NOT touch bklt_en_gpio here: on the stock kernel
+	 * with a lit screen, /sys/kernel/debug/gpio reports gpio-1020
+	 * (bklt_enable) as "in hi", i.e. the stock kernel never drives it.
+	 * The earlier one-shot gpio_direction_output(..., 1) hack was based
+	 * on a misread of the stock disassembly and is removed.
 	 */
-	if (bl_level && !g0245d_bklt_gpio_driven &&
-	    gpio_is_valid(ctrl_pdata->bklt_en_gpio)) {
-		gpio_direction_output(ctrl_pdata->bklt_en_gpio, 1);
-		g0245d_bklt_gpio_driven = true;
-		pr_info("%s: drove bklt_en gpio %d high (continuous splash hand-off)\n",
-			__func__, ctrl_pdata->bklt_en_gpio);
-	}
+	g0245d_panel_backlight_ctrl_init(ctrl_pdata);
 
 	switch (ctrl_pdata->bklt_ctrl) {
 	case BL_WLED:
