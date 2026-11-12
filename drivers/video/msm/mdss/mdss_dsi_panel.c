@@ -189,9 +189,9 @@ static void mdss_dsi_panel_cmds_send(struct mdss_dsi_ctrl_pdata *ctrl,
 	mdss_dsi_cmdlist_put(ctrl, &cmdreq);
 }
 
-static char led_pwm1[2] = {0x51, 0x0};	/* DTYPE_DCS_WRITE1 */
+static char led_pwm1[3] = {0x51, 0x0, 0x0};	/* DTYPE_DCS_LWRITE (16-bit) */
 static struct dsi_cmd_desc backlight_cmd = {
-	{DTYPE_DCS_WRITE1, 1, 0, 0, 1, sizeof(led_pwm1)},
+	{DTYPE_DCS_LWRITE, 1, 0, 0, 1, sizeof(led_pwm1)},
 	led_pwm1
 };
 
@@ -208,7 +208,18 @@ static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 
 	pr_debug("%s: level=%d\n", __func__, level);
 
-	led_pwm1[1] = (unsigned char)level;
+	/*
+	 * G0245D FT8716 backlight is driven over DSI by DCS 0x51 with a
+	 * 16-bit value. The stock kernel encodes (level-30) as:
+	 *   high byte = (level-30) >> 2, low byte = (level-30) & 3.
+	 * CAF only sent a single byte, which the panel misinterprets as
+	 * ~0 => backlight stays dark. Levels <= 30 turn the backlight off.
+	 */
+	if (level <= 30)
+		level = 30;
+	led_pwm1[0] = 0x51;
+	led_pwm1[1] = (unsigned char)((level - 30) >> 2);
+	led_pwm1[2] = (unsigned char)((level - 30) & 3);
 
 	memset(&cmdreq, 0, sizeof(cmdreq));
 	cmdreq.cmds = &backlight_cmd;
