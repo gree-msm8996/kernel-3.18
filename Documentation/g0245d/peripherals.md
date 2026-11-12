@@ -550,25 +550,49 @@ All 11 private symbols are now accounted for:
     CONFIG_ZIGBEE_ENABLE=y           phase 1, verified
     CONFIG_MSM_BUSPM_DEV=m           stock is a module, CAF source present
 
+WiFi (previously "3. wifi打不开") is now solved at the kernel level.
+
+The stock framework loads WiFi strictly through libhardware_legacy
+`insmod("/system/lib/modules/wlan.ko")` (a stock binary ko that can
+never match this kernel) and unloads with `rmmod("wlan")`; the HAL's
+`is_wifi_driver_loaded()` additionally wants `wlan.driver.status == "ok"`
+plus a "wlan" line in /proc/modules.  qcacld-2.0 built-in (=y) does
+nothing at init and natively supports deferred activation via
+`kickstart_driver()` (fwpath/con_mode writes).  The bridge is a small
+module-loader shim (commit "route framework wlan insmod/rmmod requests
+to the built-in driver"): `init_module` blobs carrying the tags
+`description=WLAN HOST DEVICE DRIVER` / `name=wlan` are routed to
+`wlan_builtin_load()` and `delete_module("wlan")` to
+`wlan_builtin_unload()`, with the stock permission checks intact and
+the binary ko never loaded.  Two HDD-side adjustments complete the
+stock lifecycle: the static-driver auto-unload on ifdown is disabled
+(this framework has no path back from DriverStoppedState) and
+cnss-daemon's first `fwpath=sta` write no longer tears a driver the
+shim just loaded (same-mode no-reload).
+
+Device-verified end to end: wlan0 + p2p0 appear (MAC f4:91:1e:36:26:d2),
+wpa_supplicant connects, the WLAN toggle shows 开启 with a live AP list
+(scan returns real networks), WiFi off/on cycles work, and WiFi
+survives screen off/on.  Known rough edge: an immediate off->on toggle
+can lose the supplicant-start race (framework unloads after ~1 s); the
+next enable always succeeds.
+
 Still open:
 
-* TFA98xx registers via `snd_soc_register_codec()` and the CAF sound card
-  `msm8996-tasha-mtp-snd-card` comes up, but the machine driver has no
-  DAI link pointing at the tfa98xx codec.  ASoC therefore never calls
-  `tfa98xx_probe()` (the codec driver `.probe`), so
-  `tfa98xx_cnt_loadfile()` never runs and the `tfa98xx codec registered`
-  line is missing.  Stock loads `/system/etc/firmware/tfa98xx.cnt`
-  (4146 bytes) and reaches `tfa98xx_set_dai_fmt()` before the card
-  registers.  The stock `qcom,audio-routing` references a `hifi amp`
-  widget paired with `LINEOUT1` / `LINEOUT2` (the tfa98xx DAPM side),
-  while `asoc-codec` only names `msm-stub-codec.1` and
-  `msm-hdmi-audio-codec-rx`.  Next step: find where the vendor
-  `msm8996.c` adds the amp (a dai_link or an aux_dev) and mirror it.
-  Audio output is not verified.
-* Physical interaction was not exercised: finger enrolment /
-  authentication, actual touch input, and IR remote key presses all need
-  a person at the device.  Only kernel-side registration and handshakes
-  were verified.
-* The boot image still reuses the appended stock 90-DTB table.  DTS/DTSI
-  sources for this tree are not yet checked in.
+* Speaker (issue #2): the machine driver now carries the hard-wired
+  TFA98xx BE dai_link on QUAT MI2S (CONFIG_G0245D), so `tfa98xx_probe`
+  runs and `tfa98xx.cnt` can download.  The codec-side DAPM graph
+  (`SpkrLeft IN` / `SpkrRight IN` / `SPKR` widgets that msm8996.c's
+  routes expect) is still missing from sound/soc/codecs/tfa98/tfa98xx.c,
+  so audio output is not verified.
+* Screen wake (issue #1): the DCS 0x51 backlight 16-bit encoding is
+  fixed (CAF's single-byte write made the panel read ~0 -> physically
+  black while everything renders).  Display renders normally and wake
+  keeps the framebuffer; the physical backlight behaviour after a
+  wake needs eyes on the device to confirm.
+* Navigation virtual keys (issue #4): the FTS driver reports the bezel
+  keys (getevent shows KEY BACK/HOME/MENU/RECENTS on fts_ts); a person
+  must confirm the taps actuate the right keys.
+* Fingerprint / IR remote / physical touch interaction still needs a
+  person at the device; only kernel-side registration was verified.
 * The g0245d-cm13-caf branch is local only; nothing has been pushed.
