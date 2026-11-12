@@ -643,6 +643,17 @@ static void mdss_dsi_panel_switch_mode(struct mdss_panel_data *pdata,
 	mdss_dsi_panel_cmds_send(ctrl_pdata, pcmds, flags);
 }
 
+/*
+ * G0245D: the panel boots through a continuous splash hand-off, so
+ * mdss_dsi_panel_on() -- the only place CAF drives bklt_en_gpio high --
+ * never runs.  With the backlight-enable GPIO left alone the panel's
+ * backlight boost converter stays unpowered and the display is dark no
+ * matter what DCS 0x51 says.  Stock (QFIL/vmlinux,
+ * mdss_dsi_panel_bl_ctrl) drives bklt_en_gpio high exactly once on the
+ * first non-zero backlight update; mirror that here.
+ */
+static bool g0245d_bklt_gpio_driven;
+
 static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 							u32 bl_level)
 {
@@ -665,6 +676,20 @@ static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 
 	if ((bl_level < pdata->panel_info.bl_min) && (bl_level != 0))
 		bl_level = pdata->panel_info.bl_min;
+
+	/*
+	 * G0245D: one-shot backlight enable.  The first non-zero
+	 * backlight update drives qcom,platform-bklight-en-gpio high;
+	 * without it the continuous-splash boot path leaves the boost
+	 * converter off and the screen stays black.
+	 */
+	if (bl_level && !g0245d_bklt_gpio_driven &&
+	    gpio_is_valid(ctrl_pdata->bklt_en_gpio)) {
+		gpio_direction_output(ctrl_pdata->bklt_en_gpio, 1);
+		g0245d_bklt_gpio_driven = true;
+		pr_info("%s: drove bklt_en gpio %d high (continuous splash hand-off)\n",
+			__func__, ctrl_pdata->bklt_en_gpio);
+	}
 
 	switch (ctrl_pdata->bklt_ctrl) {
 	case BL_WLED:
