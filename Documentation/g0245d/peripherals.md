@@ -603,18 +603,17 @@ Android framework level:
   at full brightness - the DCS 0x51 16-bit fix is effective.  No
   `/sys/class/backlight` node exists because this DSI video-mode panel is
   driven via MIPI DCS from the panel driver, which is expected.
-* Navigation virtual keys (issue #4) - KERNEL-VERIFIED.  `dmesg`:
-  `fts_ts 12-0038: virtual keys enabled: 4 keys, ystart=1830`.  `getevent
-  -p fts_ts` reports KEY 0066(102=HOME) 008b(139) 009e(158=BACK)
-  00d9(217) + BTN_TOUCH, and `ABS_MT_POSITION_X 0..1080`, `_Y 0..1920`.
-  There is no `fts_ts.kl`, so it falls back to `Generic.kl`: 102->HOME,
-  158->BACK, 139->APP_SWITCH (= RECENTS), 217->SEARCH.  So BACK / HOME /
-  RECENTS all map correctly (the originally-broken recents/back now
-  work).  The 4th key currently maps to SEARCH rather than MENU; if a
-  dedicated MENU key is required, drop an `fts_ts.kl` into
-  `/system/usr/keylayout/` (userspace, optional, not done to honour the
-  "don't modify the stock system" constraint).  Physical tap confirmation
-  still needs a finger on the bezel zone.
+* Navigation keys - SUPERSEDED on kernel #23.  The FTS virtual-bezel-key
+  code shipped in the (now reverted) board-DTS commit and never fixed the
+  reported buttons; it was removed together with that commit.  What the
+  user actually reported as "home and IR buttons" are the two PHYSICAL
+  gpio-keys nodes `cam_focus` (label "key_home", controller 0x36 GPIO 5,
+  code 0x66 = KEY_HOME) and `cam_snapshot` (label "key_gree", GPIO 4,
+  code 0x3b), which the decompile->recompile round trip of the board DTS
+  silently dropped - the only difference between the source-built DTB and
+  the stock dtb_44 (verified by canonical decompile diff, 19 lines, both
+  nodes).  With the commit removed and the stock 90-DTB table restored,
+  gpio-keys again reports KEY 003b(59=gree) 0066(102=HOME) 0073(115).
 * Touch drift (scrcpy-observed, position inaccurate) - ROOT CAUSE FIX
   CONFIRMED.  `/proc/bus/input/devices` now shows `B: PROP=2` on fts_ts,
   i.e. bit 1 = INPUT_PROP_DIRECT is set (was 0 in the original port) -
@@ -642,6 +641,52 @@ Android framework level:
   + SELinux + userspace IR HAL/app) is operational; only the physical IR
   emission itself needs an IR receiver/blaster to eyeball, but nothing in
   the kernel or device provisioning is broken.
+
+Kernel #23 (69586942cc50, boot_cm13_stock90_blfix.img) - backlight root
+cause and button-commit revert
+==========================================================================
+Backlight (issue #1, "screen completely black / unpowered"):
+
+* The DCS 0x51 encoding shipped in 7cc158e3b4ef is CORRECT - verified
+  against the real stock binary by disassembling QFIL/vmlinux
+  mdss_dsi_panel_bklt_dcs (0xffffffc00053ae84): stock computes
+  level-30, high byte = (level-30)>>2 (asr #2), low byte = (level-30)&3,
+  skips the write entirely for level<=30, and its led_pwm1 is char[3]
+  (16-bit long write) - matching our fix instruction for instruction.
+  (The in-tree Xiaomi source tree differs here - single-byte WRITE1,
+  char[2] - it is NOT this board's exact source; the QFIL/vmlinux DWARF
+  also shows Gree-only helpers mdss_check_chg_bklt_status /
+  set_enable_chg / is_chg_available absent from the Xiaomi tree.)
+* The real root cause: the DTB carries
+  `qcom,platform-bklight-en-gpio = <0x36 0x0e>` (backlight boost enable,
+  global gpio 1020) in both DSI ctrl nodes.  CAF drives it high only in
+  mdss_dsi_panel_on(), but this panel boots through a continuous-splash
+  hand-off (mdss_dsi_panel_on never runs at boot), so the boost converter
+  was NEVER enabled - the screen stayed dark regardless of DCS 0x51 or
+  WLED 4095 (stock's init.target.rc writes /sys/class/leds/wled/
+  brightness 4095; that part was always fine).  Stock solves exactly this
+  by driving bklt_en_gpio high once on the first non-zero backlight
+  update inside mdss_dsi_panel_bl_ctrl (one-shot flag, verified by
+  disassembly); CAF has no such code.
+* Fix: commit 69586942cc50 adds the same one-shot drive to
+  mdss_dsi_panel_bl_ctrl with a log line.  On-device: kernel #23 logs
+  `mdss_dsi_panel_bl_ctrl: drove bklt_en gpio 1020 high (continuous
+  splash hand-off)` at 11.2 s.  Physical light-up still needs eyes, but
+  the enable path now matches stock end to end.
+
+Button commit revert (user request: remove it from the log entirely):
+
+* `git rebase --onto 15395d2b2a40 ee965fd25714` dropped
+  "board DTB source, stock gpio_keys and FTS virtual nav keys"
+  (ee965fd25714) from g0245d-cm13-caf; all nine following commits
+  replayed cleanly (the INPUT_PROP_DIRECT touch-fix hunks do not overlap
+  the removed virtual-key hunks).  `git log` no longer contains the
+  commit; arch/arm/boot/dts/qcom/g0245d.dts and its Makefile entry are
+  gone; the build packages the stock 90-DTB table again
+  (build_cm13_boot.sh ... stock90, image boot_cm13_stock90_blfix.img).
+* Consequences verified on kernel #23: gpio-keys restored (above), FTS
+  virtual-key code gone, fts_ts probed + PROP=2 retained, TFA98xx /
+  RAON remote / wlan shim all unchanged, no panic.
 * Fingerprint / IR remote / physical touch interaction still needs a
   person at the device; only kernel-side registration was verified.
 * The g0245d-cm13-caf branch is local only; nothing has been pushed.
