@@ -3,6 +3,10 @@
 # fix for build system bug...
 obj-$(CONFIG_STAGING)		+= staging.o
 
+# G0245D: in-tree Qualcomm CLD WiFi driver (vendored from Xiaomi msm8996
+# tree), so WiFi no longer depends on the stock ramdisk's wlan.ko.
+obj-$(CONFIG_QCA_CLD_WLAN)	+= qcacld-2.0/
+
 obj-y				+= media/
 obj-$(CONFIG_SLICOSS)		+= slicoss/
 obj-$(CONFIG_PRISM2_USB)	+= wlan-ng/
