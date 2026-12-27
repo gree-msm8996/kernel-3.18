@@ -26,6 +26,10 @@
 #include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/regulator/consumer.h>
+#include <linux/hrtimer.h>
+#include <linux/ktime.h>
+#include <linux/pinctrl/consumer.h>
+#include "../../staging/android/timed_output.h"
 
 #include <dt-bindings/input/ti-drv260x.h>
 #include <linux/platform_data/drv260x-pdata.h>
@@ -206,6 +210,9 @@ struct drv260x_data {
 	bool qcom_haptics;
 	int en_gpio;
 	int trig_gpio;
+	struct timed_output_dev to_dev;
+	struct hrtimer vib_timer;
+	struct work_struct vib_off_work;
 };
 
 static struct reg_default drv260x_reg_defs[] = {
@@ -265,7 +272,7 @@ static void drv260x_worker(struct work_struct *work)
 	struct drv260x_data *haptics = container_of(work, struct drv260x_data, work);
 	int error;
 
-	gpiod_set_value(haptics->enable_gpio, 1);
+	gpio_set_value_cansleep(haptics->en_gpio, 1);
 	/* Data sheet says to wait 250us before trying to communicate */
 	udelay(250);
 
@@ -314,7 +321,93 @@ static void drv260x_close(struct input_dev *input)
 		dev_err(&haptics->client->dev,
 			"Failed to enter standby mode: %d\n", error);
 
-	gpiod_set_value(haptics->enable_gpio, 0);
+	gpio_set_value_cansleep(haptics->en_gpio, 0);
+}
+
+/*
+ * Android timed_output interface ("vibrator").
+ * The stock vibrator HAL writes /sys/class/timed_output/vibrator/enable,
+ * so expose the same node as the stock drv2605 driver did.
+ */
+#define DRV260X_VIB_MAX_MS		10000
+#define DRV260X_VIB_INTENSITY	0xFF
+
+static void drv260x_vib_off_work(struct work_struct *work)
+{
+	struct drv260x_data *haptics =
+		container_of(work, struct drv260x_data, vib_off_work);
+	int error;
+
+	error = regmap_write(haptics->regmap, DRV260X_MODE, DRV260X_STANDBY);
+	if (error)
+		dev_err(&haptics->client->dev,
+			"Failed to enter standby mode: %d\n", error);
+}
+
+static enum hrtimer_restart drv260x_vib_timer(struct hrtimer *timer)
+{
+	struct drv260x_data *haptics =
+		container_of(timer, struct drv260x_data, vib_timer);
+
+	schedule_work(&haptics->vib_off_work);
+	return HRTIMER_NORESTART;
+}
+
+static void drv260x_vib_enable(struct timed_output_dev *dev, int timeout)
+{
+	struct drv260x_data *haptics =
+		container_of(dev, struct drv260x_data, to_dev);
+	int error;
+
+	hrtimer_cancel(&haptics->vib_timer);
+	cancel_work_sync(&haptics->vib_off_work);
+
+	if (timeout <= 0)
+		return;
+
+	if (timeout > DRV260X_VIB_MAX_MS)
+		timeout = DRV260X_VIB_MAX_MS;
+
+	dev_info(&haptics->client->dev, "vib enable %d ms, en_gpio %d\n",
+		 timeout, haptics->en_gpio);
+	gpio_set_value_cansleep(haptics->en_gpio, 1);
+	dev_info(&haptics->client->dev, "vib gpio74 readback %d\n",
+		 gpio_get_value(haptics->en_gpio));
+	/* Data sheet says to wait 250us before trying to communicate */
+	udelay(250);
+
+	error = regmap_write(haptics->regmap,
+			     DRV260X_MODE, DRV260X_RT_PLAYBACK);
+	if (error) {
+		dev_err(&haptics->client->dev,
+			"vib: failed to set mode: %d\n", error);
+		return;
+	}
+
+	error = regmap_write(haptics->regmap,
+			     DRV260X_RT_PB_IN, DRV260X_VIB_INTENSITY);
+	if (error) {
+		dev_err(&haptics->client->dev,
+			"vib: failed to set intensity: %d\n", error);
+		return;
+	}
+
+	hrtimer_start(&haptics->vib_timer,
+		      ktime_set(timeout / 1000, (timeout % 1000) * 1000000),
+		      HRTIMER_MODE_REL);
+}
+
+static int drv260x_vib_get_time(struct timed_output_dev *dev)
+{
+	struct drv260x_data *haptics =
+		container_of(dev, struct drv260x_data, to_dev);
+	ktime_t remaining;
+
+	if (!hrtimer_active(&haptics->vib_timer))
+		return 0;
+
+	remaining = hrtimer_get_remaining(&haptics->vib_timer);
+	return ktime_to_ms(remaining);
 }
 
 static const struct reg_default drv260x_lra_cal_regs[] = {
@@ -356,10 +449,64 @@ static const struct reg_default drv260x_erm_cal_regs[] = {
 	{ DRV260X_CTRL4, DRV260X_AUTOCAL_TIME_500MS },
 };
 
+/* G0215D verified sequence: LRA closed-loop auto-calibration */
+static int drv260x_qcom_init(struct drv260x_data *haptics)
+{
+	int error;
+	unsigned int cal_buf;
+
+	error = regmap_write(haptics->regmap, DRV260X_FEEDBACK_CTRL, 0xb6);
+	if (error)
+		goto err_out;
+	error = regmap_write(haptics->regmap, DRV260X_CTRL3, 0x88);
+	if (error)
+		goto err_out;
+	error = regmap_write(haptics->regmap, DRV260X_LIB_SEL,
+			     DRV260X_LIB_LRA);
+	if (error)
+		goto err_out;
+	error = regmap_write(haptics->regmap, DRV260X_MODE, DRV260X_AUTO_CAL);
+	if (error)
+		goto err_out;
+
+	error = regmap_write(haptics->regmap,
+			     DRV260X_GO, DRV260X_GO_BIT);
+	if (error) {
+		dev_err(&haptics->client->dev,
+			"Failed to write GO register: %d\n", error);
+		return error;
+	}
+
+	do {
+		error = regmap_read(haptics->regmap, DRV260X_GO, &cal_buf);
+		if (error) {
+			dev_err(&haptics->client->dev,
+				"Failed to read GO register: %d\n", error);
+			return error;
+		}
+	} while (cal_buf == DRV260X_GO_BIT);
+
+	/* re-apply closed-loop RTP config in case calibration altered it */
+	error = regmap_write(haptics->regmap, DRV260X_CTRL3, 0x88);
+	if (error)
+		dev_warn(&haptics->client->dev,
+			 "Failed to restore CTRL3: %d\n", error);
+
+	return 0;
+
+err_out:
+	dev_err(&haptics->client->dev,
+		"Failed to write LRA cal register: %d\n", error);
+	return error;
+}
+
 static int drv260x_init(struct drv260x_data *haptics)
 {
 	int error;
 	unsigned int cal_buf;
+
+	if (haptics->qcom_haptics)
+		return drv260x_qcom_init(haptics);
 
 	error = regmap_write(haptics->regmap,
 			     DRV260X_RATED_VOLT, haptics->rated_voltage);
@@ -483,8 +630,8 @@ static int drv260x_parse_dt(struct device *dev,
 	/* Qualcomm G0215D binding: qcom,haptics-drv2605 with motor GPIOs */
 	if (of_device_is_compatible(np, "qcom,haptics-drv2605")) {
 		haptics->qcom_haptics = true;
-		haptics->mode = DRV260X_ERM_MODE;
-		haptics->library = DRV260X_ERM_LIB_A;
+		haptics->mode = DRV260X_LRA_MODE;
+		haptics->library = DRV260X_LIB_LRA;
 		haptics->en_gpio = of_get_named_gpio(np, "motor,en-gpio", 0);
 		haptics->trig_gpio = of_get_named_gpio(np, "motor,trig-gpio", 0);
 		return 0;
@@ -599,6 +746,21 @@ static int drv260x_probe(struct i2c_client *client,
 
 	if (haptics->qcom_haptics) {
 		haptics->enable_gpio = NULL;
+		dev_info(&client->dev,
+			 "qcom haptics: en_gpio %d trig_gpio %d\n",
+			 haptics->en_gpio, haptics->trig_gpio);
+		/* stock applies pmx_moto_active pinctrl state explicitly */
+		if (!IS_ERR_OR_NULL(client->dev.pins) && !IS_ERR_OR_NULL(client->dev.pins->p)) {
+			error = pinctrl_select_state(client->dev.pins->p,
+					pinctrl_lookup_state(client->dev.pins->p,
+					"pmx_moto_active"));
+			if (error)
+				dev_warn(&client->dev,
+					 "pinctrl active select failed %d\n",
+					 error);
+		} else {
+			dev_warn(&client->dev, "no pinctrl handle for haptics\n");
+		}
 		if (gpio_is_valid(haptics->en_gpio)) {
 			error = devm_gpio_request_one(&client->dev,
 					haptics->en_gpio, GPIOF_OUT_INIT_HIGH,
@@ -606,9 +768,8 @@ static int drv260x_probe(struct i2c_client *client,
 			if (error)
 				dev_warn(&client->dev,
 					 "failed to request en gpio: %d\n", error);
-			else
-				haptics->enable_gpio =
-					gpio_to_desc(haptics->en_gpio);
+		} else {
+			dev_warn(&client->dev, "en gpio invalid\n");
 		}
 		if (gpio_is_valid(haptics->trig_gpio)) {
 			error = devm_gpio_request_one(&client->dev,
@@ -677,6 +838,33 @@ static int drv260x_probe(struct i2c_client *client,
 		return error;
 	}
 
+	/* Register Android timed_output "vibrator" for the stock HAL */
+	haptics->to_dev.name = "vibrator";
+	haptics->to_dev.enable = drv260x_vib_enable;
+	haptics->to_dev.get_time = drv260x_vib_get_time;
+	hrtimer_init(&haptics->vib_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	haptics->vib_timer.function = drv260x_vib_timer;
+	INIT_WORK(&haptics->vib_off_work, drv260x_vib_off_work);
+
+	error = timed_output_dev_register(&haptics->to_dev);
+	if (error) {
+		dev_err(&client->dev, "timed_output register failed: %d\n",
+			error);
+		return error;
+	}
+
+	return 0;
+}
+
+static int drv260x_remove(struct i2c_client *client)
+{
+	struct drv260x_data *haptics = i2c_get_clientdata(client);
+
+	timed_output_dev_unregister(&haptics->to_dev);
+	hrtimer_cancel(&haptics->vib_timer);
+	cancel_work_sync(&haptics->vib_off_work);
+	cancel_work_sync(&haptics->work);
+
 	return 0;
 }
 
@@ -698,7 +886,7 @@ static int drv260x_suspend(struct device *dev)
 			goto out;
 		}
 
-		gpiod_set_value(haptics->enable_gpio, 0);
+		gpio_set_value_cansleep(haptics->en_gpio, 0);
 
 		if (haptics->regulator) {
 			ret = regulator_disable(haptics->regulator);
@@ -741,7 +929,7 @@ static int drv260x_resume(struct device *dev)
 			goto out;
 		}
 
-		gpiod_set_value(haptics->enable_gpio, 1);
+		gpio_set_value_cansleep(haptics->en_gpio, 1);
 	}
 
 out:
@@ -772,6 +960,7 @@ MODULE_DEVICE_TABLE(of, drv260x_of_match);
 
 static struct i2c_driver drv260x_driver = {
 	.probe		= drv260x_probe,
+	.remove		= drv260x_remove,
 	.driver		= {
 		.name	= "drv260x-haptics",
 		.owner	= THIS_MODULE,
