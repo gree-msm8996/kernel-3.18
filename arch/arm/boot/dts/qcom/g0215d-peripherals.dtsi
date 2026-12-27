@@ -1,0 +1,1306 @@
+/*
+ * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * Gree G0215D board-level peripherals, reconstructed from the stock
+ * G0215D_QFIL_images boot image DTB (dtb_44).
+ */
+
+/ {
+	aliases {
+		spi5 = &spi_5;
+		/delete-property/ spi11;
+	};
+};
+
+&soc {
+	spi_5: spi@7579000 {
+		compatible = "qcom,spi-qup-v2";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg-names = "spi_physical", "spi_bam_physical";
+		reg = <0x7579000 0x600>,
+		      <0x7544000 0x2b000>;
+		interrupt-names = "spi_irq", "spi_bam_irq";
+		interrupts = <0 99 0>, <0 238 0>;
+		spi-max-frequency = <19200000>;
+		qcom,infinite-mode = <0>;
+		#qcom,use-bam;
+		qcom,ver-reg-exists;
+		qcom,bam-consumer-pipe-index = <20>;
+		qcom,bam-producer-pipe-index = <21>;
+		qcom,master-id = <86>;
+		qcom,use-pinctrl;
+		pinctrl-names = "spi_default", "spi_sleep";
+		pinctrl-0 = <&spi_5_active>;
+		pinctrl-1 = <&spi_5_sleep>;
+		clock-names = "iface_clk", "core_clk";
+		clocks = <&clock_gcc clk_gcc_blsp1_ahb_clk>,
+			 <&clock_gcc clk_gcc_blsp1_qup5_spi_apps_clk>;
+		status = "ok";
+
+		goodix_touchfinger@0 {
+			compatible = "goodix,gf";
+			reg = <0>;
+			spi-max-frequency = <16000000>;
+			vdd-supply = <&pm8994_l19>;
+			pinctrl-names = "pmx_fp_active", "pmx_fp_suspend";
+			pinctrl-0 = <&fp_reset_active &fp_int_active
+					&spi_5_miso>;
+			pinctrl-1 = <&fp_reset_suspend &fp_int_suspend>;
+			goodix,spi_irq_gpio = <&tlmm 121 0x2008>;
+			goodix,spi_reset_gpio = <&tlmm 51 0x00>;
+		};
+	};
+
+	zigbee {
+		compatible = "TI,cc2630";
+		cc2630,en-gpio = <&tlmm 63 0>;
+		cc2630,reset-gpio = <&tlmm 73 0>;
+		pinctrl-names = "zigbee_active", "zigbee_suspend";
+		pinctrl-0 = <&zigbee_rst_active &zigbee_en_active>;
+		pinctrl-1 = <&zigbee_rst_suspend &zigbee_en_suspend>;
+	};
+};
+
+&spi_11 {
+	/delete-property/ qcom,use-bam;
+	qcom,bam-consumer-pipe-index = <22>;
+	qcom,bam-producer-pipe-index = <23>;
+	qcom,master-id = <84>;
+	pinctrl-names = "spi_default", "spi_sleep";
+	pinctrl-0 = <&spi_12_active>;
+	pinctrl-1 = <&spi_12_sleep>;
+};
+
+&soc {
+	/* G0215D has an integrated modem; no external-modem MHI xprt. */
+	/delete-node/ qcom,ipc_router_external_modem_xprt2;
+};
+
+&soc {
+	serial@07574000 {
+		compatible = "qcom,msm-lsuart-v14";
+		reg = <0x7574000 0x1000>;
+		interrupts = <0 112 0>;
+		status = "ok";
+		clocks = <&clock_gcc clk_gcc_blsp1_uart6_apps_clk>,
+			 <&clock_gcc clk_gcc_blsp1_ahb_clk>;
+		clock-names = "core_clk", "iface_clk";
+		pinctrl-names = "sleep", "default";
+		pinctrl-0 = <&blsp1_uart6_sleep>;
+		pinctrl-1 = <&blsp1_uart6_active>;
+	};
+};
+
+&pil_modem {
+	qcom,mba-mem@0 {
+		compatible = "qcom,pil-mba-mem";
+		memory-region = <&peripheral_mem>;
+	};
+};
+
+&i2c_6 {
+	status = "ok";
+
+	tfa98xx@34 {
+		compatible = "nxp,tfa98xx";
+		reg = <0x34>;
+		reset-gpio = <&tlmm 40 0>;
+	};
+};
+
+&i2c_7 {
+	silabs4705@11 {
+		silabs,ldoen-gpio = <&tlmm 14 0>;
+		pinctrl-0 = <&fm_int_active &fm_status_int_active
+				&fm_rst_active &fm_ldo_en_active>;
+		pinctrl-1 = <&fm_int_suspend &fm_status_int_suspend
+				&fm_rst_suspend &fm_ldo_en_suspend>;
+	};
+
+	tusb320@67 {
+		compatible = "my,tusb320";
+		reg = <0x67>;
+		avdd-supply = <&pm8994_l19>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <123 0x2008>;
+		tusb320,irq-gpio = <&tlmm 123 0x2008>;
+		tusb320,select-gpio = <&tlmm 92 0x00>;
+		tusb320,enable-gpio = <&tlmm 47 0x00>;
+	};
+};
+
+&i2c_8 {
+	/delete-node/ nq@28;
+
+	nfc@28 {
+		compatible = "nxp,nfc-547";
+		reg = <0x28>;
+		nxp-nfc-547,irq-gpio = <&tlmm 9 0x00>;
+		nxp-nfc-547,ven-gpio = <&tlmm 12 0x00>;
+		nxp-nfc-547,firm-gpio = <&pm8994_gpios 7 0x00>;
+		nxp-nfc-547,clk-req-gpio = <&pm8994_gpios 10 0x00>;
+		nxp-nfc-547,svdd-gpio = <&tlmm 90 0x00>;
+		interrupt-parent = <&tlmm>;
+		nxp-nfc-547,clk-src = "BBCLK2";
+		interrupts = <9 0>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_disable_active
+				&spi_0_cs_active>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_disable_suspend
+				&spi_0_cs_sleep>;
+		clocks = <&clock_gcc clk_bb_clk2_pin>;
+		clock-names = "nfc_clk";
+	};
+
+	haptics-dev2605@5a {
+		compatible = "qcom,haptics-drv2605";
+		reg = <0x5a>;
+		pinctrl-names = "pmx_moto_active", "pmx_moto_suspend";
+		pinctrl-0 = <&motor_gpio_active &motor_trig_active>;
+		pinctrl-1 = <&motor_gpio_suspend &motor_trig_suspend>;
+		motor,en-gpio = <&tlmm 74 1>;
+		motor,trig-gpio = <&tlmm 48 1>;
+	};
+
+	raon_remote_ctrl@50 {
+		compatible = "raon,remote-ctrl";
+		reg = <0x50>;
+		pinctrl-names = "raon_remote_default", "raon_remote_sleeps";
+		pinctrl-0 = <&raon_remote_default>;
+		pinctrl-1 = <&raon_remote_sleep>;
+		remote-ctrl,init-gpio = <&tlmm 126 0x00>;
+		remote-ctrl,reset-gpio = <&tlmm 148 0x00>;
+		remote-ctrl,en-gpio = <&tlmm 50 0x00>;
+	};
+};
+
+&i2c_12 {
+	atmel_mxt_ts@4a {
+		compatible = "atmel,atmel_mxt_ts";
+		reg = <0x4a>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <125 0x2008>;
+		gpios = <&tlmm 125 0x00>, <&tlmm 89 0x00>;
+		touch_vdd-supply = <&pm8994_l22>;
+		atmel,fw_name = "A4_35_1.0_AA.fw";
+		pinctrl-names = "default", "active";
+		pinctrl-0 = <&touch_irq_default &touch_reset_default>;
+		pinctrl-1 = <&touch_irq_active &touch_reset_active>;
+		common-vdd-supply = <&intc>;
+		suspend-power-off = <0>;
+
+		keyevent_modes {
+			keyevent-mode = <&touch_keyevent &gesture_keyevent>;
+		};
+
+		touch_keyevent: touch_keyevent {
+			list = "T15@0=139,1=172,2=158;";
+		};
+
+		gesture_keyevent: gesture_keyevent {
+			list = "T81@0=143;T93@0=61;T115@0=61,1=62;T116$v=64,o=65";
+		};
+	};
+};
+
+&tlmm {
+	/delete-node/ ap_mclk_en;
+	/delete-node/ mdm_mclk_en;
+	/delete-node/ tert_mi2s_sd1;
+
+	touch_irq {
+		touch_irq_default: default {
+			mux {
+				pins = "gpio125";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio125";
+				drive-strength = <6>;
+				bias-pull-down;
+			};
+		};
+
+		touch_irq_active: active {
+			mux {
+				pins = "gpio125";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio125";
+				bias-pull-up;
+				drive-strength = <6>;
+			};
+		};
+	};
+
+	touch_reset {
+		touch_reset_default: default {
+			mux {
+				pins = "gpio89";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio89";
+				bias-disable;
+				output-low;
+				drive-strength = <6>;
+			};
+		};
+
+		touch_reset_active: active {
+			mux {
+				pins = "gpio89";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio89";
+				bias-pull-up;
+				drive-strength = <6>;
+			};
+		};
+	};
+
+	fp_mux {
+		fp_reset_active: fp_reset_active {
+			mux {
+				pins = "gpio51";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio51";
+				drive-strength = <16>;
+				bias-pull-down;
+			};
+		};
+
+		fp_reset_suspend: fp_reset_suspend {
+			mux {
+				pins = "gpio51";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio51";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		fp_int_active: fp_int_active {
+			mux {
+				pins = "gpio121";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio121";
+				drive-strength = <16>;
+				bias-disable;
+			};
+		};
+
+		fp_int_suspend: fp_int_suspend {
+			mux {
+				pins = "gpio121";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio121";
+				drive-strength = <2>;
+				bias-disable;
+			};
+		};
+	};
+
+	spi_5 {
+		spi_5_miso: spi_5_miso {
+			mux {
+				pins = "gpio82";
+				function = "blsp_spi5";
+			};
+
+			config {
+				pins = "gpio82";
+				drive-strength = <10>;
+				bias-pull-up;
+			};
+		};
+
+		spi_5_active: spi_5_active {
+			mux {
+				pins = "gpio81", "gpio83", "gpio84";
+				function = "blsp_spi5";
+			};
+
+			config {
+				pins = "gpio81", "gpio83", "gpio84";
+				drive-strength = <6>;
+				bias-disable;
+			};
+		};
+
+		spi_5_sleep: spi_5_sleep {
+			mux {
+				pins = "gpio81", "gpio83", "gpio84";
+				function = "blsp_spi5";
+			};
+
+			config {
+				pins = "gpio81", "gpio83", "gpio84";
+				drive-strength = <6>;
+				bias-disable;
+			};
+		};
+	};
+
+	spi_12 {
+		spi_12_active: spi_12_active {
+			mux {
+				pins = "gpio85", "gpio86", "gpio87", "gpio88";
+				function = "blsp_spi12";
+			};
+
+			config {
+				pins = "gpio85", "gpio86", "gpio87", "gpio88";
+				drive-strength = <6>;
+				bias-disable;
+			};
+		};
+
+		spi_12_sleep: spi_12_sleep {
+			mux {
+				pins = "gpio85", "gpio86", "gpio87", "gpio88";
+				function = "blsp_spi12";
+			};
+
+			config {
+				pins = "gpio85", "gpio86", "gpio87", "gpio88";
+				drive-strength = <6>;
+				bias-disable;
+			};
+		};
+	};
+
+	/delete-node/ spi_11;
+
+	pmx_fm_ldo_en {
+		fm_ldo_en_active: fm_ldo_en_active {
+			mux {
+				pins = "gpio14";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio14";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+
+		fm_ldo_en_suspend: fm_ldo_en_suspend {
+			mux {
+				pins = "gpio14";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio14";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+	};
+
+	pmx_motor_active {
+		motor_gpio_active: motor_gpio_active {
+			mux {
+				pins = "gpio74";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio74";
+				drive-strength = <2>;
+				bias-pull-up;
+				output-high;
+			};
+		};
+
+		motor_gpio_suspend: motor_gpio_suspend {
+			mux {
+				pins = "gpio74";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio74";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-low;
+			};
+		};
+	};
+
+	pmx_motor_suspend {
+		motor_trig_active: motor_trig_active {
+			mux {
+				pins = "gpio48";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio48";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		motor_trig_suspend: motor_trig_suspend {
+			mux {
+				pins = "gpio48";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio48";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+	};
+
+	raon_remote_pins {
+		raon_remote_default: raon_remote_default {
+			mux {
+				pins = "gpio126", "gpio50", "gpio148";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio126", "gpio50", "gpio148";
+				drive-strength = <8>;
+				bias-pull-up;
+			};
+		};
+
+		raon_remote_sleep: raon_remote_sleep {
+			mux {
+				pins = "gpio126", "gpio50", "gpio148";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio126", "gpio50", "gpio148";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+	};
+
+	zigbee_rst {
+		zigbee_rst_active: zigbee_rst_active {
+			mux {
+				pins = "gpio73";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio73";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+		};
+
+		zigbee_rst_suspend: zigbee_rst_suspend {
+			mux {
+				pins = "gpio73";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio73";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+	};
+
+	zigbee_en {
+		zigbee_en_active: zigbee_en_active {
+			mux {
+				pins = "gpio63";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio63";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+		};
+
+		zigbee_en_suspend: zigbee_en_suspend {
+			mux {
+				pins = "gpio63";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio63";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+	};
+
+	blsp1_uart6_active {
+		mux {
+			pins = "gpio25", "gpio26";
+			function = "blsp_uart6";
+		};
+
+		config {
+			pins = "gpio25", "gpio26";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	blsp1_uart6_sleep {
+		mux {
+			pins = "gpio25", "gpio26";
+			function = "gpio";
+		};
+
+		config {
+			pins = "gpio25", "gpio26";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	spi_0 {
+		spi_0_active {
+			mux {
+				pins = "gpio0", "gpio1", "gpio3";
+				function = "blsp_spi1";
+			};
+
+			config {
+				pins = "gpio0", "gpio1", "gpio3";
+				drive-strength = <6>;
+				bias-disable;
+			};
+		};
+
+		spi_0_sleep {
+			mux {
+				pins = "gpio0", "gpio1", "gpio3";
+				function = "blsp_spi1";
+			};
+
+			config {
+				pins = "gpio0", "gpio1", "gpio3";
+				drive-strength = <6>;
+				bias-disable;
+			};
+		};
+	};
+
+	spi_0_cs {
+		spi_0_cs_active {
+			mux {
+				pins = "gpio24", "gpio90";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio24", "gpio90";
+				drive-strength = <6>;
+				bias-pull-up;
+			};
+		};
+
+		spi_0_cs_sleep {
+			mux {
+				pins = "gpio24", "gpio90";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio24", "gpio90";
+				drive-strength = <6>;
+				bias-pull-up;
+			};
+		};
+	};
+
+	prim_mi2s {
+		pri_mi2s_sleep: pri_mi2s_sleep {
+			prim_mi2s {
+				pins = "gpio65", "gpio66";
+				function = "pri_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		pri_mi2s_active: pri_mi2s_active {
+			prim_mi2s {
+				pins = "gpio65", "gpio66";
+				function = "pri_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+	};
+
+	prim_mi2s_mclk {
+		pri_mi2s_mclk_sleep: pri_mi2s_mclk_sleep {
+			prim_mi2s {
+				pins = "gpio64";
+				function = "pri_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		pri_mi2s_mclk_active: pri_mi2s_mclk_active {
+			prim_mi2s {
+				pins = "gpio64";
+				function = "pri_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+	};
+
+	prim_mi2s_sd0 {
+		pri_mi2s_sd0_sleep: pri_mi2s_sd0_sleep {
+			prim_mi2s_sd0 {
+				pins = "gpio67";
+				function = "pri_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		pri_mi2s_sd0_active: pri_mi2s_sd0_active {
+			prim_mi2s_sd0 {
+				pins = "gpio67";
+				function = "pri_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+
+	prim_mi2s_sd1 {
+		pri_mi2s_sd1_sleep: pri_mi2s_sd1_sleep {
+			prim_mi2s_sd1 {
+				pins = "gpio68";
+				function = "pri_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		pri_mi2s_sd1_active: pri_mi2s_sd1_active {
+			prim_mi2s_sd1 {
+				pins = "gpio68";
+				function = "pri_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+
+	sec_mi2s {
+		sec_mi2s_sleep: sec_mi2s_sleep {
+			sec_mi2s {
+				pins = "gpio80", "gpio81";
+				function = "sec_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		sec_mi2s_active: sec_mi2s_active {
+			sec_mi2s {
+				pins = "gpio80", "gpio81";
+				function = "sec_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+	};
+
+	sec_mi2s_mclk {
+		sec_mi2s_mclk_sleep: sec_mi2s_mclk_sleep {
+			sec_mi2s {
+				pins = "gpio79";
+				function = "sec_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		sec_mi2s_mclk_active: sec_mi2s_mclk_active {
+			sec_mi2s {
+				pins = "gpio79";
+				function = "sec_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+	};
+
+	sec_mi2s_sd0 {
+		sec_mi2s_sd0_sleep: sec_mi2s_sd0_sleep {
+			sec_mi2s_sd0 {
+				pins = "gpio82";
+				function = "sec_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		sec_mi2s_sd0_active: sec_mi2s_sd0_active {
+			sec_mi2s_sd0 {
+				pins = "gpio82";
+				function = "sec_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+
+	sec_mi2s_sd1 {
+		sec_mi2s_sd1_sleep: sec_mi2s_sd1_sleep {
+			sec_mi2s_sd1 {
+				pins = "gpio83";
+				function = "sec_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		sec_mi2s_sd1_active: sec_mi2s_sd1_active {
+			sec_mi2s_sd1 {
+				pins = "gpio83";
+				function = "sec_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+
+	quat_mi2s {
+		quat_mi2s_sleep: quat_mi2s_sleep {
+			/delete-node/ mux;
+			/delete-node/ config;
+			quat_mi2s {
+				pins = "gpio58", "gpio59";
+				function = "qua_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		quat_mi2s_active: quat_mi2s_active {
+			/delete-node/ mux;
+			/delete-node/ config;
+			quat_mi2s {
+				pins = "gpio58", "gpio59";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+	};
+
+	quat_mi2s_mclk {
+		quat_mi2s_mclk_sleep: quat_mi2s_mclk_sleep {
+			quat_mi2s {
+				pins = "gpio57";
+				function = "qua_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		quat_mi2s_mclk_active: quat_mi2s_mclk_active {
+			quat_mi2s {
+				pins = "gpio57";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+	};
+
+	quat_mi2s_sd0 {
+		quat_mi2s_sd0_sleep: quat_mi2s_sd0_sleep {
+			/delete-node/ mux;
+			/delete-node/ config;
+			quat_mi2s_sd0 {
+				pins = "gpio60";
+				function = "qua_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		quat_mi2s_sd0_active: quat_mi2s_sd0_active {
+			/delete-node/ mux;
+			/delete-node/ config;
+			quat_mi2s_sd0 {
+				pins = "gpio60";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+
+	quat_mi2s_sd1 {
+		quat_mi2s_sd1_sleep: quat_mi2s_sd1_sleep {
+			quat_mi2s_sd1 {
+				pins = "gpio61";
+				function = "qua_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		quat_mi2s_sd1_active: quat_mi2s_sd1_active {
+			quat_mi2s_sd1 {
+				pins = "gpio61";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+
+	quat_mi2s_sd2 {
+		quat_mi2s_sd2_sleep: quat_mi2s_sd2_sleep {
+			quat_mi2s_sd2 {
+				pins = "gpio62";
+				function = "qua_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		quat_mi2s_sd2_active: quat_mi2s_sd2_active {
+			quat_mi2s_sd2 {
+				pins = "gpio62";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+
+	quat_mi2s_sd3 {
+		quat_mi2s_sd3_sleep: quat_mi2s_sd3_sleep {
+			quat_mi2s_sd3 {
+				pins = "gpio52";
+				function = "qua_mi2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+
+		quat_mi2s_sd3_active: quat_mi2s_sd3_active {
+			quat_mi2s_sd3 {
+				pins = "gpio52";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		};
+	};
+};
+
+&soc {
+	sound-9335 {
+		qcom,model = "msm8996-tasha-mtp-snd-card";
+		qcom,audio-routing =
+			"AIF4 VI", "MCLK",
+			"RX_BIAS", "MCLK",
+			"MADINPUT", "MCLK",
+			"hifi amp", "LINEOUT1",
+			"hifi amp", "LINEOUT2",
+			"AMIC2", "MIC BIAS2",
+			"MIC BIAS2", "Headset Mic",
+			"AMIC3", "MIC BIAS2",
+			"MIC BIAS2", "ANCRight Headset Mic",
+			"AMIC4", "MIC BIAS2",
+			"MIC BIAS2", "ANCLeft Headset Mic",
+			"AMIC5", "MIC BIAS4",
+			"MIC BIAS4", "Handset Mic",
+			"AMIC6", "MIC BIAS4",
+			"MIC BIAS4", "Secordary Mic",
+			"DMIC0", "MIC BIAS1",
+			"MIC BIAS1", "Digital Mic0",
+			"DMIC1", "MIC BIAS1",
+			"MIC BIAS1", "Digital Mic1",
+			"DMIC2", "MIC BIAS3",
+			"MIC BIAS3", "Digital Mic2",
+			"DMIC3", "MIC BIAS3",
+			"MIC BIAS3", "Digital Mic3",
+			"DMIC4", "MIC BIAS4",
+			"MIC BIAS4", "Digital Mic4",
+			"DMIC5", "MIC BIAS4",
+			"MIC BIAS4", "Digital Mic5",
+			"SpkrLeft IN", "SPK1 OUT",
+			"SpkrRight IN", "SPK2 OUT";
+
+		qcom,msm-mbhc-hphl-swh = <1>;
+		qcom,msm-mbhc-gnd-swh = <0>;
+		asoc-cpu = <&dai_pri_auxpcm>, <&dai_sec_auxpcm>, <&dai_hdmi>,
+			<&dai_mi2s_prim>, <&dai_mi2s_sec>, <&dai_mi2s>,
+			<&dai_mi2s_quat>,
+			<&sb_0_rx>, <&sb_0_tx>, <&sb_1_rx>, <&sb_1_tx>,
+			<&sb_2_rx>, <&sb_2_tx>, <&sb_3_rx>, <&sb_3_tx>,
+			<&sb_4_rx>, <&sb_4_tx>, <&sb_5_tx>, <&afe_pcm_rx>,
+			<&afe_pcm_tx>, <&afe_proxy_rx>, <&afe_proxy_tx>,
+			<&incall_record_rx>, <&incall_record_tx>,
+			<&incall_music_rx>, <&incall_music2_rx>,
+			<&sb_5_rx>, <&sb_6_rx>;
+		asoc-cpu-names = "msm-dai-q6-auxpcm.1",
+			"msm-dai-q6-auxpcm.2", "msm-dai-q6-hdmi.8",
+			"msm-dai-q6-mi2s.0", "msm-dai-q6-mi2s.1",
+			"msm-dai-q6-mi2s.2", "msm-dai-q6-mi2s.3",
+			"msm-dai-q6-dev.16384", "msm-dai-q6-dev.16385",
+			"msm-dai-q6-dev.16386", "msm-dai-q6-dev.16387",
+			"msm-dai-q6-dev.16388", "msm-dai-q6-dev.16389",
+			"msm-dai-q6-dev.16390", "msm-dai-q6-dev.16391",
+			"msm-dai-q6-dev.16392", "msm-dai-q6-dev.16393",
+			"msm-dai-q6-dev.16395", "msm-dai-q6-dev.224",
+			"msm-dai-q6-dev.225", "msm-dai-q6-dev.241",
+			"msm-dai-q6-dev.240", "msm-dai-q6-dev.32771",
+			"msm-dai-q6-dev.32772", "msm-dai-q6-dev.32773",
+			"msm-dai-q6-dev.32770", "msm-dai-q6-dev.16394",
+			"msm-dai-q6-dev.16396";
+		asoc-codec = <&stub_codec>, <&hdmi_audio>;
+		asoc-codec-names = "msm-stub-codec.1",
+			"msm-hdmi-audio-codec-rx";
+		qcom,hdmi-audio-rx;
+		qcom,wsa-max-devs = <0>;
+	};
+
+	qcom,msm-dai-mi2s {
+		dai_mi2s_prim: qcom,msm-dai-q6-mi2s-prim {
+			compatible = "qcom,msm-dai-q6-mi2s";
+			qcom,msm-dai-q6-mi2s-dev-id = <0>;
+			qcom,msm-mi2s-rx-lines = <1>;
+			qcom,msm-mi2s-tx-lines = <2>;
+			qcom,msm-mi2s-slave = <0>;
+			qcom,msm-mi2s-ext-mclk = <0>;
+			pinctrl-names = "default", "idle";
+		};
+
+		dai_mi2s_sec: qcom,msm-dai-q6-mi2s-sec {
+			compatible = "qcom,msm-dai-q6-mi2s";
+			qcom,msm-dai-q6-mi2s-dev-id = <1>;
+			qcom,msm-mi2s-rx-lines = <3>;
+			qcom,msm-mi2s-tx-lines = <0>;
+			qcom,msm-mi2s-slave = <1>;
+			qcom,msm-mi2s-ext-mclk = <0>;
+			pinctrl-names = "default", "idle";
+			pinctrl-0 = <&sec_mi2s_active &sec_mi2s_mclk_active
+					&sec_mi2s_sd0_active &sec_mi2s_sd1_active>;
+			pinctrl-1 = <&sec_mi2s_sleep &sec_mi2s_mclk_sleep
+					&sec_mi2s_sd0_sleep &sec_mi2s_sd1_sleep>;
+		};
+
+		dai_mi2s_quat: qcom,msm-dai-q6-mi2s-quat {
+			qcom,msm-mi2s-rx-lines = <7>;
+			qcom,msm-mi2s-tx-lines = <8>;
+			qcom,msm-mi2s-slave = <0>;
+			qcom,msm-mi2s-ext-mclk = <0xbb8000>;
+			pinctrl-names = "default", "idle";
+			pinctrl-0 = <&quat_mi2s_active &quat_mi2s_mclk_active
+					&quat_mi2s_sd0_active
+					&quat_mi2s_sd1_active
+					&quat_mi2s_sd2_active
+					&quat_mi2s_sd3_active>;
+			pinctrl-1 = <&quat_mi2s_sleep &quat_mi2s_mclk_sleep
+					&quat_mi2s_sd0_sleep
+					&quat_mi2s_sd1_sleep
+					&quat_mi2s_sd2_sleep
+					&quat_mi2s_sd3_sleep>;
+		};
+	};
+};
+
+&spmi_bus {
+	qcom,pm8994@0 {
+		qcom,power-on@800 {
+			qcom,pon_1 {
+				qcom,s1-timer = <6720>;
+				qcom,s2-type = <7>;
+			};
+		};
+
+		qcom,mpp@a300 {
+			compatible = "qcom,leds-qpnp";
+			reg = <0xa300 0x100>;
+			label = "mpp";
+			status = "okay";
+
+			qcom,led_mpp_4 {
+				label = "mpp";
+				linux,name = "button-backlight";
+				linux,default-trigger = "hr-trigger";
+				qcom,default-state = "off";
+				qcom,current-setting = <20>;
+				qcom,max-current = <40>;
+				qcom,id = <6>;
+				qcom,source-sel = <1>;
+				qcom,mode-ctrl = <0x60>;
+				qcom,mode = "manual";
+			};
+		};
+	};
+};
+
+&pm8994_mpps {
+	mpp@a300 {
+		qcom,invert = <0>;
+	};
+};
+
+&pmi8994_pwm_4 {
+	/delete-property/ qcom,dtest-line;
+	qcom,lpg-dtest-line = <4>;
+};
+
+&pmi8994_charger {
+	qcom,iterm-ma = <150>;
+	qcom,fastchg-current-ma = <2800>;
+	qcom,float-voltage-mv = <4400>;
+	qcom,resume-delta-mv = <40>;
+	qcom,charge-unknown-battery;
+	qcom,thermal-mitigation = <1600 850 600 0>;
+};
+
+&pmi8994_fg {
+	qcom,resume-soc = <99>;
+	qcom,fg-iterm-ma = <225>;
+	qcom,fg-chg-iterm-ma = <150>;
+	qcom,fg-cc-cv-threshold-mv = <4350>;
+	qcom,hold-soc-while-full;
+	qcom,thermal-coefficients = [c8 86 c1 50 d3 37];
+};
+
+&red_led {
+	/delete-property/ linux,default-trigger;
+	qcom,use-blink;
+	qcom,idx-len = <22>;
+	qcom,duty-pcts = [00 00 0f 13 18 1e 25 2d 36 42 55 55 55 42 36 2d 25 1e 18 13 0f 00];
+	qcom,lut-flags = <3>;
+	qcom,pause-lo = <0>;
+	qcom,pause-hi = <0>;
+	qcom,start-idx = <1>;
+	qcom,ramp-step-ms = <150>;
+};
+
+&green_led {
+	/delete-property/ linux,default-trigger;
+	qcom,use-blink;
+	qcom,idx-len = <22>;
+	qcom,duty-pcts = [00 00 0f 13 18 1e 25 2d 36 42 55 55 55 42 36 2d 25 1e 18 13 0f 00];
+	qcom,lut-flags = <3>;
+	qcom,pause-lo = <0>;
+	qcom,pause-hi = <0>;
+	qcom,start-idx = <1>;
+	qcom,ramp-step-ms = <150>;
+};
+
+&blue_led {
+	qcom,use-blink;
+	qcom,idx-len = <22>;
+	qcom,duty-pcts = [00 00 0f 13 18 1e 25 2d 36 42 55 55 55 42 36 2d 25 1e 18 13 0f 00];
+	qcom,lut-flags = <3>;
+	qcom,pause-lo = <0>;
+	qcom,pause-hi = <0>;
+	qcom,start-idx = <1>;
+	qcom,ramp-step-ms = <150>;
+};
+
+&soc {
+	gpio_keys {
+		cam_snapshot {
+			label = "key_gree";
+			linux,code = <59>;
+		};
+
+		cam_focus {
+			label = "key_home";
+			linux,code = <102>;
+		};
+	};
+};
+
+&pm8994_l14 {
+	regulator-boot-on;
+	regulator-always-on;
+};
+
+&pm8994_l17 {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <3100000>;
+	qcom,init-voltage = <3000000>;
+};
+
+&pm8994_l23 {
+	regulator-min-microvolt = <2850000>;
+	regulator-max-microvolt = <3200000>;
+	qcom,init-voltage = <2850000>;
+};
+
+&msm_gpu {
+	qcom,initial-pwrlevel = <5>;
+	/delete-property/ qcom,gpu-quirk-critical-packets;
+
+	qcom,gpu-pwrlevel-bins {
+		qcom,gpu-pwrlevels-0 {
+			/delete-property/ qcom,initial-pwrlevel;
+		};
+
+		qcom,gpu-pwrlevels-1 {
+			/delete-property/ qcom,initial-pwrlevel;
+		};
+	};
+};
+
+&soc {
+	qcom,bcl {
+		qcom,ibat-monitor {
+			qcom,soc-low-threshold = <1>;
+		};
+	};
+};
+
+/ {
+	qcom,battery-data {
+		/delete-node/ qcom,itech-3000mah;
+
+		qcom,g0215d_4000mah_averaged_masterslave {
+			qcom,max-voltage-uv = <4400000>;
+			qcom,nom-batt-capacity-mah = <4000>;
+			qcom,batt-id-kohm = <200>;
+			qcom,battery-type = "g0215d_4000mah_averaged_masterslave";
+			qcom,chg-rslow-comp-c1 = <3185055>;
+			qcom,chg-rslow-comp-c2 = <5012482>;
+			qcom,chg-rs-to-rslow = <851147>;
+			qcom,chg-rslow-comp-thr = <174>;
+			qcom,checksum = <17311>;
+			qcom,gui-version = "PMI8996GUI - 1.1.0.0";
+			qcom,fg-profile-data = <0xed83377d 0x6981ea77
+				0x60836d6d 0xef83118e 0xfa81c999 0x6bc87c3
+				0x5a11ec83 0xbd7cf580 0xf0766183 0xb7654688
+				0x3941182 0xc49a1dbe 0xd0cb540e 0x29107358
+				0x1470eefc 0xcd44533c 0x5b410000 0x793e6e33
+				0x6d3f0000 0x0 0x0 0x416b866a 0xf669ac81
+				0x216fb362 0x6d61ea7a 0x166eb961 0xf8ed8c2
+				0xba26282 0x64a0710c 0x2800ff36 0xf0113003
+				0x0c>;
+		};
+	};
+};
+
+&dsi_dual_nt35597_video {
+	qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
+	qcom,mdss-dsi-bl-max-level = <0xff>;
+	qcom,mdss-dsi-on-command = [15 01 00 00 10 00 02 ff 10 15 01 00 00 10 00 02 fb 01 15 01 00 00 10 00 02 ba 03 15 01 00 00 10 00 02 e5 01 15 01 00 00 10 00 02 35 00 15 01 00 00 10 00 02 bb 03 15 01 00 00 10 00 02 b0 03 39 01 00 00 10 00 06 3b 03 08 08 64 9a 15 01 00 00 10 00 02 ff e0 15 01 00 00 10 00 02 fb 01 15 01 00 00 10 00 02 6b 3d 15 01 00 00 10 00 02 6c 3d 15 01 00 00 10 00 02 6d 3d 15 01 00 00 10 00 02 6e 3d 15 01 00 00 10 00 02 6f 3d 15 01 00 00 10 00 02 35 02 15 01 00 00 10 00 02 36 79 15 01 00 00 10 00 02 37 10 15 01 00 00 10 00 02 08 c0 15 01 00 00 10 00 02 ff 10 05 01 00 00 a0 00 02 11 00 05 01 00 00 a0 00 02 29 00 15 01 00 00 10 00 02 53 24];
+	qcom,mdss-dsi-off-command = [15 01 00 00 10 00 02 53 20 05 01 00 00 78 00 02 28 00 05 01 00 00 78 00 02 10 00];
+};
+
+&dsi_dual_nt35597_cmd {
+	qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
+	qcom,mdss-dsi-bl-max-level = <0xf8>;
+	qcom,mdss-dsi-on-command = [15 01 00 00 00 00 02 ff 10 15 01 00 00 00 00 02 fb 01 15 01 00 00 00 00 02 ba 03 15 01 00 00 00 00 02 e5 01 15 01 00 00 00 00 02 35 00 15 01 00 00 00 00 02 bb 10 15 01 00 00 00 00 02 b0 03 39 01 00 00 00 00 06 3b 03 08 08 64 9a 15 01 00 00 00 00 02 ff 24 15 01 00 00 00 00 02 fb 01 15 01 00 00 00 00 02 74 10 15 01 00 00 00 00 02 75 14 15 01 00 00 00 00 02 77 03 15 01 00 00 00 00 02 7e 10 15 01 00 00 00 00 02 7f 14 15 01 00 00 00 00 02 82 03 15 01 00 00 00 00 02 c6 07 15 01 00 00 00 00 02 c8 10 15 01 00 00 00 00 02 cf 33 15 01 00 00 00 00 02 d0 01 15 01 00 00 00 00 02 ff 20 15 01 00 00 00 00 02 fb 01 15 01 00 00 00 00 02 58 82 15 01 00 00 00 00 02 59 02 15 01 00 00 00 00 02 5a 02 15 01 00 00 00 00 02 5b 02 15 01 00 00 00 00 02 5c 82 15 01 00 00 00 00 02 5d 82 15 01 00 00 00 00 02 5e 02 15 01 00 00 00 00 02 5f 02 15 01 00 00 00 00 02 ff e0 15 01 00 00 00 00 02 fb 01 15 01 00 00 00 00 02 6b 3d 15 01 00 00 00 00 02 6c 3d 15 01 00 00 00 00 02 6d 3d 15 01 00 00 00 00 02 6e 3d 15 01 00 00 00 00 02 6f 3d 15 01 00 00 00 00 02 35 02 15 01 00 00 00 00 02 36 79 15 01 00 00 00 00 02 37 10 15 01 00 00 00 00 02 3f 0c 15 01 00 00 00 00 02 08 c0 15 01 00 00 00 00 02 ff 10 05 01 00 00 65 00 02 11 00 05 01 00 00 29 00 02 29 00 15 01 00 00 00 00 02 53 2c 15 01 00 00 00 00 02 55 01];
+	qcom,mdss-dsi-off-command = [15 01 00 00 00 00 02 ff 10 05 01 00 00 00 00 02 28 00 05 01 00 00 64 00 02 10 00 15 01 00 00 00 00 02 4f 01];
+	qcom,panel-roi-alignment = <1440 16 1440 16 1440 16>;
+	/delete-property/ qcom,mdss-dsi-te-check-enable;
+	/delete-property/ qcom,panel-allow-phy-poweroff;
+};
+
+&dsi_nt35597_dsc_cmd {
+	/delete-property/ qcom,panel-allow-phy-poweroff;
+};
+
+&mdss_mdp {
+	/delete-property/ qcom,mdss-idle-power-collapse-enabled;
+	/delete-property/ qcom,regs-dump-xin-id-mdp;
+	/delete-property/ #address-cells;
+	/delete-property/ #size-cells;
+	qcom,mdp-settings = <0x01190 0x00000000>,
+			    <0x012ac 0xc0000ccc>,
+			    <0x012b4 0xc0000ccc>,
+			    <0x012bc 0x00cccccc>,
+			    <0x012c4 0x000000cc>,
+			    <0x013a8 0x0cccc0c0>,
+			    <0x013b0 0xccccc0c0>,
+			    <0x013b8 0xcccc0000>,
+			    <0x013d0 0x00cc0000>,
+			    <0x0506c 0x00000000>,
+			    <0x0706c 0x00000000>,
+			    <0x0906c 0x00000000>,
+			    <0x0b06c 0x00000000>,
+			    <0x1506c 0x00000000>,
+			    <0x1706c 0x00000000>,
+			    <0x1906c 0x00000000>,
+			    <0x1b06c 0x00000000>,
+			    <0x2506c 0x00000000>,
+			    <0x2706c 0x00000000>;
+
+	qcom,smmu_mdp_unsec_cb {
+		/delete-property/ reg;
+		/delete-property/ reg-names;
+	};
+
+	qcom,smmu_rot_unsec_cb {
+		/delete-property/ reg;
+		/delete-property/ reg-names;
+	};
+
+	qcom,smmu_mdp_sec_cb {
+		/delete-property/ reg;
+		/delete-property/ reg-names;
+	};
+
+	qcom,smmu_rot_sec_cb {
+		/delete-property/ reg;
+		/delete-property/ reg-names;
+	};
+};

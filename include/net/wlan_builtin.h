@@ -14,9 +14,11 @@
 #if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
 int wlan_builtin_load(void);
 int wlan_builtin_unload(void);
+int wlan_builtin_is_loaded(void);
 #else
 static inline int wlan_builtin_load(void)  { return -ENODEV; }
 static inline int wlan_builtin_unload(void) { return -ENODEV; }
+static inline int wlan_builtin_is_loaded(void) { return 0; }
 #endif
 
 #endif /* _NET_WLAN_BUILTIN_H */

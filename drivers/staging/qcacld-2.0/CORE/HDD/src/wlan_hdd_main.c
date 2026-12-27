@@ -9295,7 +9295,26 @@ int wlan_builtin_unload(void)
 	ret = kickstart_driver(false, false);
 	vos_load_unload_unprotect(__func__);
 
+	/* Block rmmod("wlan") until the teardown work has finished, just
+	 * like the stock module's module_exit() would.  This keeps
+	 * /proc/modules and the wlan.driver.status property consistent
+	 * before control returns to libhardware_legacy.
+	 */
+	if (!ret)
+		flush_work(&kickstart_driver_work);
+
 	return ret;
+}
+
+/**
+ * wlan_builtin_is_loaded() - Report whether the built-in WLAN driver is up.
+ *
+ * Used by the /proc/modules shim to hide the synthetic "wlan" module entry
+ * once the driver has been torn down.
+ */
+int wlan_builtin_is_loaded(void)
+{
+	return wlan_hdd_inited != 0;
 }
 #endif /* !MODULE */
 

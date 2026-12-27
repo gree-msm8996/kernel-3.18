@@ -735,6 +735,16 @@ config INPUT_DRV260X_HAPTICS
 	  To compile this driver as a module, choose M here: the
 	  module will be called drv260x-haptics.
 
+config INPUT_DRV2605_HAPTICS
+	tristate "Qualcomm DRV2605 haptics support"
+	depends on INPUT && I2C && GPIOLIB
+	select INPUT_FF_MEMLESS
+	select REGMAP_I2C
+	select INPUT_DRV260X_HAPTICS
+	help
+	  Say Y to enable the DRV2605 haptics driver for QCOM boards
+	  using the "qcom,haptics-drv2605" binding.
+
 config INPUT_DRV2667_HAPTICS
 	tristate "TI DRV2667 haptics support"
 	depends on INPUT && I2C

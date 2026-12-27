@@ -23,6 +23,7 @@
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/delay.h>
+#include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/regulator/consumer.h>
 
@@ -202,6 +203,9 @@ struct drv260x_data {
 	u32 library;
 	int rated_voltage;
 	int overdrive_voltage;
+	bool qcom_haptics;
+	int en_gpio;
+	int trig_gpio;
 };
 
 static struct reg_default drv260x_reg_defs[] = {
@@ -476,6 +480,16 @@ static int drv260x_parse_dt(struct device *dev,
 	unsigned int voltage;
 	int error;
 
+	/* Qualcomm G0215D binding: qcom,haptics-drv2605 with motor GPIOs */
+	if (of_device_is_compatible(np, "qcom,haptics-drv2605")) {
+		haptics->qcom_haptics = true;
+		haptics->mode = DRV260X_ERM_MODE;
+		haptics->library = DRV260X_ERM_LIB_A;
+		haptics->en_gpio = of_get_named_gpio(np, "motor,en-gpio", 0);
+		haptics->trig_gpio = of_get_named_gpio(np, "motor,trig-gpio", 0);
+		return 0;
+	}
+
 	error = of_property_read_u32(np, "mode", &haptics->mode);
 	if (error) {
 		dev_err(dev, "%s: No entry for mode\n", __func__);
@@ -572,22 +586,49 @@ static int drv260x_probe(struct i2c_client *client,
 		return -EINVAL;
 	}
 
-	haptics->regulator = devm_regulator_get(&client->dev, "vbat");
+	haptics->regulator = devm_regulator_get_optional(&client->dev, "vbat");
 	if (IS_ERR(haptics->regulator)) {
 		error = PTR_ERR(haptics->regulator);
-		dev_err(&client->dev,
-			"unable to get regulator, error: %d\n", error);
-		return error;
+		if (error != -ENODEV) {
+			dev_err(&client->dev,
+				"unable to get regulator, error: %d\n", error);
+			return error;
+		}
+		haptics->regulator = NULL;
 	}
 
-	haptics->enable_gpio = devm_gpiod_get(&client->dev, "enable");
-	if (IS_ERR(haptics->enable_gpio)) {
-		error = PTR_ERR(haptics->enable_gpio);
-		if (error != -ENOENT && error != -ENOSYS)
-			return error;
+	if (haptics->qcom_haptics) {
 		haptics->enable_gpio = NULL;
+		if (gpio_is_valid(haptics->en_gpio)) {
+			error = devm_gpio_request_one(&client->dev,
+					haptics->en_gpio, GPIOF_OUT_INIT_HIGH,
+					"drv2605-en");
+			if (error)
+				dev_warn(&client->dev,
+					 "failed to request en gpio: %d\n", error);
+			else
+				haptics->enable_gpio =
+					gpio_to_desc(haptics->en_gpio);
+		}
+		if (gpio_is_valid(haptics->trig_gpio)) {
+			error = devm_gpio_request_one(&client->dev,
+					haptics->trig_gpio, GPIOF_OUT_INIT_LOW,
+					"drv2605-trig");
+			if (error)
+				dev_warn(&client->dev,
+					 "failed to request trig gpio: %d\n",
+					 error);
+		}
 	} else {
-		gpiod_direction_output(haptics->enable_gpio, 1);
+		haptics->enable_gpio = devm_gpiod_get(&client->dev, "enable");
+		if (IS_ERR(haptics->enable_gpio)) {
+			error = PTR_ERR(haptics->enable_gpio);
+			if (error != -ENOENT && error != -ENOSYS)
+				return error;
+			haptics->enable_gpio = NULL;
+		} else {
+			gpiod_direction_output(haptics->enable_gpio, 1);
+		}
 	}
 
 	haptics->input_dev = devm_input_allocate_device(&client->dev);
@@ -659,12 +700,14 @@ static int drv260x_suspend(struct device *dev)
 
 		gpiod_set_value(haptics->enable_gpio, 0);
 
-		ret = regulator_disable(haptics->regulator);
-		if (ret) {
-			dev_err(dev, "Failed to disable regulator\n");
-			regmap_update_bits(haptics->regmap,
-					   DRV260X_MODE,
-					   DRV260X_STANDBY_MASK, 0);
+		if (haptics->regulator) {
+			ret = regulator_disable(haptics->regulator);
+			if (ret) {
+				dev_err(dev, "Failed to disable regulator\n");
+				regmap_update_bits(haptics->regmap,
+						   DRV260X_MODE,
+						   DRV260X_STANDBY_MASK, 0);
+			}
 		}
 	}
 out:
@@ -680,10 +723,12 @@ static int drv260x_resume(struct device *dev)
 	mutex_lock(&haptics->input_dev->mutex);
 
 	if (haptics->input_dev->users) {
-		ret = regulator_enable(haptics->regulator);
-		if (ret) {
-			dev_err(dev, "Failed to enable regulator\n");
-			goto out;
+		if (haptics->regulator) {
+			ret = regulator_enable(haptics->regulator);
+			if (ret) {
+				dev_err(dev, "Failed to enable regulator\n");
+				goto out;
+			}
 		}
 
 		ret = regmap_update_bits(haptics->regmap,
@@ -691,7 +736,8 @@ static int drv260x_resume(struct device *dev)
 					 DRV260X_STANDBY_MASK, 0);
 		if (ret) {
 			dev_err(dev, "Failed to unset standby mode\n");
-			regulator_disable(haptics->regulator);
+			if (haptics->regulator)
+				regulator_disable(haptics->regulator);
 			goto out;
 		}
 
@@ -718,6 +764,7 @@ static const struct of_device_id drv260x_of_match[] = {
 	{ .compatible = "ti,drv2604l", },
 	{ .compatible = "ti,drv2605", },
 	{ .compatible = "ti,drv2605l", },
+	{ .compatible = "qcom,haptics-drv2605", },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, drv260x_of_match);

@@ -129,6 +129,14 @@ config TOUCHSCREEN_ATMEL_MAXTOUCH_TS
 	  To compile this driver as a module, choose M here: the
 	  module will be called atmel_maxtouch_ts.
 
+config TOUCHSCREEN_ATMEL_MXTS
+	tristate "Atmel mXT touchscreen (vendor driver)"
+	depends on I2C && FB
+	select FW_LOADER
+	help
+	  Vendor Atmel maXTouch touchscreen driver with touch-key/gesture
+	  event support, used by G0215D (compatible "atmel,atmel_mxt_ts").
+
 config TOUCHSCREEN_AUO_PIXCIR
 	tristate "AUO in-cell touchscreen using Pixcir ICs"
 	depends on I2C

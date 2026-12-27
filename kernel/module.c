@@ -825,7 +825,8 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	 */
 	if (strcmp(name, "wlan") == 0) {
 		pr_info("delete_module: routing \"wlan\" unload to the"
-			" built-in qcacld driver\n");
+			" built-in qcacld driver (caller %s-%d)\n",
+			current->comm, task_pid_nr(current));
 		return wlan_builtin_unload();
 	}
 #endif
@@ -3442,7 +3443,8 @@ SYSCALL_DEFINE3(init_module, void __user *, umod,
 #if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
 	if (module_blob_is_wlan(umod, len)) {
 		pr_info("init_module: routing wlan.ko request to the"
-			" built-in qcacld driver\n");
+			" built-in qcacld driver (caller %s-%d)\n",
+			current->comm, task_pid_nr(current));
 		return wlan_builtin_load();
 	}
 #endif
@@ -3730,15 +3732,41 @@ static char *module_flags(struct module *mod, char *buf)
 }
 
 #ifdef CONFIG_PROC_FS
+#if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
+/*
+ * Built-in WLAN (qcacld-2.0) is not in the module list, but the Android
+ * libhardware_legacy wifi glue decides "driver loaded?" by looking for a
+ * line starting with "wlan " in /proc/modules (after checking the
+ * wlan.driver.status property).  Expose a synthetic "wlan" entry while the
+ * in-kernel driver is initialized so the framework does not re-insmod or
+ * tear down the built-in driver.
+ */
+static int wlan_builtin_mod_pseudo;
+#define WLAN_BUILTIN_PSEUDO ((void *)&wlan_builtin_mod_pseudo)
+#endif
+
 /* Called by the /proc file system to return a list of modules. */
 static void *m_start(struct seq_file *m, loff_t *pos)
 {
 	mutex_lock(&module_mutex);
+#if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
+	if (wlan_builtin_is_loaded()) {
+		if (*pos == 0)
+			return WLAN_BUILTIN_PSEUDO;
+		return seq_list_start(&modules, *pos - 1);
+	}
+#endif
 	return seq_list_start(&modules, *pos);
 }
 
 static void *m_next(struct seq_file *m, void *p, loff_t *pos)
 {
+#if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
+	if (p == WLAN_BUILTIN_PSEUDO) {
+		(*pos)++;
+		return seq_list_start(&modules, 0);
+	}
+#endif
 	return seq_list_next(p, &modules, pos);
 }
 
@@ -3749,8 +3777,16 @@ static void m_stop(struct seq_file *m, void *p)
 
 static int m_show(struct seq_file *m, void *p)
 {
-	struct module *mod = list_entry(p, struct module, list);
+	struct module *mod;
 	char buf[8];
+
+#if defined(CONFIG_QCA_CLD_WLAN) && !defined(CONFIG_QCA_CLD_WLAN_MODULE)
+	if (p == WLAN_BUILTIN_PSEUDO) {
+		seq_puts(m, "wlan 16384 0 - Live 0x0000000000000000\n");
+		return 0;
+	}
+#endif
+	mod = list_entry(p, struct module, list);
 
 	/* We always ignore unformed modules. */
 	if (mod->state == MODULE_STATE_UNFORMED)

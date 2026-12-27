@@ -281,6 +281,20 @@ config G0245D
 	  set of vendor drivers added.  See Documentation/g0245d/peripherals.md
 	  for the reconstruction spec of those drivers.
 
+config G0215D
+	bool "Gree G0215D board"
+	depends on ARCH_MSM8996
+	help
+	  Select the Gree G0215D board-level peripherals.  This is a board
+	  selector only; individual drivers have their own Kconfig symbols.
+
+	  The G0215D device tree (g0215d-msm8996-v3-pmi8996-mtp.dts and its
+	  included g0215d-*.dtsi files) is reconstructed from the stock
+	  G0215D QFIL boot image DTB (dtb_44).  Selecting this option makes
+	  the common MSM8996 code keep the CAF defaults for G0215D instead
+	  of the G0245D-specific board quirks (e.g. the FT8716 DCS 0x51
+	  16-bit backlight encoding in mdss_dsi_panel.c).
+
 config ARCH_MSMCOBALT
 	bool "Enable Support for Qualcomm MSMCOBALT"
 	depends on ARCH_MSM

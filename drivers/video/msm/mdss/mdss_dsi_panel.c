@@ -189,6 +189,7 @@ static void mdss_dsi_panel_cmds_send(struct mdss_dsi_ctrl_pdata *ctrl,
 	mdss_dsi_cmdlist_put(ctrl, &cmdreq);
 }
 
+#ifdef CONFIG_G0245D
 static char led_pwm1[3] = {0x51, 0x0, 0x0};	/* DTYPE_DCS_LWRITE (16-bit) */
 static struct dsi_cmd_desc backlight_cmd = {
 	{DTYPE_DCS_LWRITE, 1, 0, 0, 1, sizeof(led_pwm1)},
@@ -249,6 +250,13 @@ static void g0245d_panel_backlight_ctrl_init(
 	pr_info("mdss_dsi_panel: G0245D replayed backlight control on_cmds "
 		"(DCS 0x53 0x2c / 0x55 0x01)\n");
 }
+#else
+static char led_pwm1[2] = {0x51, 0x0};	/* DTYPE_DCS_WRITE1 */
+static struct dsi_cmd_desc backlight_cmd = {
+	{DTYPE_DCS_WRITE1, 1, 0, 0, 1, sizeof(led_pwm1)},
+	led_pwm1
+};
+#endif
 
 static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 {
@@ -263,6 +271,7 @@ static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 
 	pr_debug("%s: level=%d\n", __func__, level);
 
+#ifdef CONFIG_G0245D
 	/*
 	 * G0245D FT8716: byte-for-byte behaviour of the stock (QFIL)
 	 * mdss_dsi_panel_bklt_dcs, confirmed by disassembly at
@@ -278,6 +287,9 @@ static void mdss_dsi_panel_bklt_dcs(struct mdss_dsi_ctrl_pdata *ctrl, int level)
 	led_pwm1[0] = 0x51;
 	led_pwm1[1] = (unsigned char)((level - 30) >> 2);
 	led_pwm1[2] = (unsigned char)((level - 30) & 3);
+#else
+	led_pwm1[1] = (unsigned char)level;
+#endif
 
 	memset(&cmdreq, 0, sizeof(cmdreq));
 	cmdreq.cmds = &backlight_cmd;
@@ -724,8 +736,9 @@ static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 	if ((bl_level < pdata->panel_info.bl_min) && (bl_level != 0))
 		bl_level = pdata->panel_info.bl_min;
 
+#ifdef CONFIG_G0245D
 	/*
-	 * The 0x51 brightness write is ignored until BCTRL is enabled.
+	 * G0245D: the 0x51 brightness write is ignored until BCTRL is enabled.
 	 * Deliberately do NOT touch bklt_en_gpio here: on the stock kernel
 	 * with a lit screen, /sys/kernel/debug/gpio reports gpio-1020
 	 * (bklt_enable) as "in hi", i.e. the stock kernel never drives it.
@@ -733,6 +746,7 @@ static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 	 * on a misread of the stock disassembly and is removed.
 	 */
 	g0245d_panel_backlight_ctrl_init(ctrl_pdata);
+#endif
 
 	switch (ctrl_pdata->bklt_ctrl) {
 	case BL_WLED:
