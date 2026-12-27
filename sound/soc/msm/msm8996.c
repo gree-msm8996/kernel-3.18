@@ -1344,15 +1344,15 @@ static struct snd_soc_ops msm8996_mi2s_be_ops = {
 	.shutdown = msm8996_mi2s_snd_shutdown,
 };
 
-#ifdef CONFIG_G0245D
+#if defined(CONFIG_G0245D) || defined(CONFIG_G0215D)
 /*
- * G0245D: the TFA9890 smart amp on the QUAT MI2S RX bus needs its LPASS
- * clocks explicitly enabled (the stock HALO_1.2.4_K1 machine driver does
- * this in msm8996_mi2s_snd_startup()).  The generic CAF .startup only
- * handles the TERTIARY MI2S TX clock, so without this the amp never sees
- * BCK/MCLK, its DSP subsystem never leaves MTP-busy and the cold boot
- * times out ("mtp0 error").  48kHz/16-bit stereo I2S -> 1.536MHz BCK,
- * MCLK 12.288MHz (qcom,msm-mi2s-ext-mclk in the board DT).
+ * G0245D/G0215D: the TFA98xx/TFA9890 smart amp on the QUAT MI2S RX bus
+ * needs its LPASS clocks explicitly enabled (the stock HALO_1.2.4_K1
+ * machine driver does this in msm8996_mi2s_snd_startup()).  The generic
+ * CAF .startup only handles the TERTIARY MI2S TX clock, so without this
+ * the amp never sees BCK/MCLK, its DSP subsystem never leaves MTP-busy
+ * and the cold boot times out ("mtp0 error").  48kHz/16-bit stereo I2S
+ * -> 1.536MHz BCK, MCLK 12.288MHz (qcom,msm-mi2s-ext-mclk in the board DT).
  */
 static struct afe_clk_set g0245d_quat_mi2s_clk = {
 	AFE_API_VERSION_I2S_CONFIG,
@@ -3169,17 +3169,22 @@ static struct snd_soc_dai_link msm8996_common_be_dai_links[] = {
 		.ops = &msm8996_mi2s_be_ops,
 		.ignore_suspend = 1,
 	},
-#ifdef CONFIG_G0245D
+#if defined(CONFIG_G0245D) || defined(CONFIG_G0215D)
 	/*
-	 * G0245D: NXP TFA98xx smart amp on the quaternary MI2S RX backend.
-	 * The stock HALO_1.2.4_K1 machine driver hard-codes this backend
-	 * dai_link; the DT sound node does NOT list the amp in asoc-codec.
-	 * ASoC binds by codec_name, which is "tfa98xx." + the i2c device
-	 * name (6-0034) produced by fmt_single_name() in soc-core.c.
-	 * Without this link the codec driver's probe is never invoked, so
-	 * tfa98xx_cnt_loadfile() never loads tfa98xx.cnt and the amp stays
-	 * silent.  Kept behind CONFIG_G0245D so other MSM8996 boards keep
-	 * the stock CAF link set.
+	 * G0245D/G0215D: NXP TFA98xx smart amp on the quaternary MI2S RX
+	 * backend.  The stock HALO_1.2.4_K1 machine driver hard-codes this
+	 * backend dai_link; the DT sound node does NOT list the amp in
+	 * asoc-codec.  ASoC binds by codec_name, which is "tfa98xx." + the
+	 * i2c device name (6-0034) produced by fmt_single_name() in
+	 * soc-core.c.  Without this link the codec driver's probe is never
+	 * invoked, so tfa98xx_cnt_loadfile() never loads tfa98xx.cnt and
+	 * the amp stays silent; moreover the QUAT_MI2S_RX Audio Mixer
+	 * controls never get created and the HAL's speaker path
+	 * (deep-buffer-playback quat_mi2s_rx) leaves Media1 with no
+	 * enabled backend ("no backend DAIs enabled for MSM8996 Media1").
+	 * G0215D uses the same TFA98xx speaker topology as G0245D.  Kept
+	 * behind the board configs so other MSM8996 boards keep the stock
+	 * CAF link set.
 	 */
 	{
 		.name = LPASS_BE_QUAT_MI2S_RX,

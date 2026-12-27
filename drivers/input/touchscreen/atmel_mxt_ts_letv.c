@@ -373,6 +373,7 @@ struct mxt_data {
 	u16 T7_size;
 	u8 T9_reportid_min;
 	u8 T9_reportid_max;
+	u16 T15_address;
 	u8 T15_reportid_min;
 	u8 T15_reportid_max;
 	u16 T18_address;
@@ -2203,6 +2204,7 @@ static void mxt_free_object_table(struct mxt_data *data)
 	data->T7_address = 0;
 	data->T9_reportid_min = 0;
 	data->T9_reportid_max = 0;
+	data->T15_address = 0;
 	data->T15_reportid_min = 0;
 	data->T15_reportid_max = 0;
 	data->T18_address = 0;
@@ -2288,6 +2290,7 @@ static int mxt_parse_object_table(struct mxt_data *data,
 			data->num_touchids = object->num_report_ids;
 			break;
 		case MXT_TOUCH_KEYARRAY_T15:
+			data->T15_address = object->start_address;
 			data->T15_reportid_min = min_id;
 			data->T15_reportid_max = max_id;
 			break;
@@ -3141,6 +3144,14 @@ retry_bootloader:
 
 	/* Enable general touch event reporting */
 	mxt_config_ctrl_set(data, data->T100_address, 0x02);
+
+	/*
+	 * The stock A4_35.raw config ships T15 (touch key array) with
+	 * CTRL = 0x00 (disabled), so the capacitive navigation keys never
+	 * report.  Enable the object and its reporting bit at runtime.
+	 */
+	if (data->T15_reportid_min)
+		mxt_config_ctrl_set(data, data->T15_address, 0x03);
 
 	error = mxt_check_retrigen(data);
 	if (error)
@@ -5094,6 +5105,8 @@ static void fb_notify_resume_work(struct work_struct *work)
 
 	/* Enable general touch event reporting */
 	mxt_config_ctrl_set(mxt, mxt->T100_address, 0x02);
+	if (mxt->T15_reportid_min)
+		mxt_config_ctrl_set(mxt, mxt->T15_address, 0x03);
 }
 
 static int fb_notifier_callback(struct notifier_block *self,
@@ -5134,6 +5147,8 @@ static int fb_notifier_callback(struct notifier_block *self,
 
 			/* Disable general touch event reporting */
 			mxt_config_ctrl_clear(mxt, mxt->T100_address, 0x02);
+			if (mxt->T15_reportid_min)
+				mxt_config_ctrl_clear(mxt, mxt->T15_address, 0x02);
 			mxt_reset_slots(mxt);
 
 			mxt_suspend(&(mxt->input_dev->dev));

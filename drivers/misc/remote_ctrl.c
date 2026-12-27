@@ -46,6 +46,7 @@
 #define RC_PINCTRL_SLEEP	"raon_remote_sleeps"
 
 /* Vendor ioctl numbers, recovered from remote_ctrl_ioctl(). */
+#define RC_IOC_GPIO_1000	0x1000
 #define RC_IOC_GPIO_1001	0x1001
 #define RC_IOC_GPIO_1002	0x1002
 #define RC_IOC_GPIO_1003	0x1003
@@ -55,6 +56,19 @@
 #define RC_IOC_I2C_WRITE	0x7207
 #define RC_IOC_I2C_WRRD		0x7208
 
+/*
+ * The stock HAL (remoteir.default.so) passes 0x7205..0x7208 through the
+ * _IOW() macro, so they arrive as 0x40047205..0x40047208.  Accept both
+ * the plain and _IOC-encoded forms by matching the low 16 bits.
+ */
+#define RC_IOC_NR(cmd)		((cmd) & 0xffff)
+
+/* Argument layout used by the HAL for the 0x7207 / 0x7208 commands. */
+struct rc_i2c_xfer {
+	u16	len;
+	u8	*buf;
+};
+
 struct remote_ctrl_data {
 	struct i2c_client	*client;
 	unsigned int		en_gpio;
@@ -63,6 +77,8 @@ struct remote_ctrl_data {
 	u32			init_gpio_flags;
 	unsigned int		reset_gpio;
 	u32			reset_gpio_flags;
+	int			init_state;
+	int			init_val;
 	struct pinctrl		*pctrl;
 	struct pinctrl_state	*pins_default;
 	struct pinctrl_state	*pins_sleep;
@@ -120,6 +136,24 @@ static ssize_t remote_ctrl_read(struct file *file, char __user *buf,
 }
 
 /*
+ * The controller expects the init line to be pulsed low/high (10 ms each)
+ * before every I2C transfer to wake the IR engine.  Mirrors the stock
+ * remote_ctrl_write().
+ */
+static void rc_init_wakeup(struct remote_ctrl_data *pdata)
+{
+	if (!pdata || !pdata->init_gpio)
+		return;
+
+	gpio_direction_output(pdata->init_gpio, 0);
+	msleep(10);
+	gpio_set_value(pdata->init_gpio, 1);
+	msleep(10);
+	pdata->init_state = 1;
+	pdata->init_val = 1;
+}
+
+/*
  * remote_ctrl_write(): wake the controller, copy the user payload into
  * _i2c_buf and send it verbatim with i2c_master_send().
  */
@@ -128,10 +162,14 @@ static ssize_t remote_ctrl_write(struct file *file, const char __user *buf,
 {
 	int ret;
 
-	if (!gDeviceData || count == 0)
+	if (!gDeviceData)
+		return 0;
+	if (count == 0)
 		return -EINVAL;
 	if (count > RC_BUF_SIZE)
 		count = RC_BUF_SIZE;
+
+	rc_init_wakeup(gDeviceData);
 
 	mutex_lock(&tx_lock);
 	memset(_i2c_buf, 0, RC_BUF_SIZE);
@@ -151,105 +189,133 @@ static ssize_t remote_ctrl_write(struct file *file, const char __user *buf,
 	return ret;
 }
 
-/* Vendor power sequence used by the 0x7205 / 0x7206 ioctls. */
+/*
+ * Vendor power sequence used by the 0x40047205 / 0x40047206 ioctls.
+ * Stock behaviour: drive init to the requested level, pulse reset low for
+ * 10 ms then high, wait 64 ms, then either leave init as an input or restore
+ * the last value stored through the 0x100x gpio ioctls.
+ */
 static void rc_power_sequence(bool on)
 {
 	struct remote_ctrl_data *pdata = gDeviceData;
+	int level = on ? 1 : 0;
+	bool leave_input;
 
-	if (!pdata)
+	if (!pdata || !pdata->reset_gpio || !pdata->init_gpio)
 		return;
 
-	if (on) {
-		gpio_direction_output(pdata->init_gpio, 1);
-		gpio_set_value(pdata->en_gpio, 1);
-		msleep(1);
-		gpio_set_value(pdata->reset_gpio, 1);
-	} else {
-		gpio_direction_output(pdata->init_gpio, 0);
-		gpio_set_value(pdata->reset_gpio, 0);
-		msleep(1);
-		gpio_set_value(pdata->en_gpio, 0);
-		msleep(10);
-		gpio_set_value(pdata->reset_gpio, 1);
-		msleep(64);
+	leave_input = (pdata->init_state != 1);
+	if (leave_input)
+		gpio_direction_output(pdata->init_gpio, level);
+	gpio_set_value(pdata->init_gpio, level);
+	msleep(1);
+	gpio_set_value(pdata->reset_gpio, 0);
+	msleep(10);
+	gpio_set_value(pdata->reset_gpio, 1);
+	msleep(64);
+	if (leave_input)
 		gpio_direction_input(pdata->init_gpio);
-	}
+	else
+		gpio_set_value(pdata->init_gpio, pdata->init_val);
 }
 
 static long remote_ctrl_ioctl(struct file *file, unsigned int cmd,
 			      unsigned long arg)
 {
 	struct i2c_msg msg[2];
+	struct rc_i2c_xfer xfer;
 	int ret = 0;
 	int val;
-	size_t len;
 
 	if (!gDeviceData)
-		return -ENODEV;
+		return -EINVAL;
 
 	val = (int)(arg & 0x1);
-	len = (size_t)(arg & 0xffff);
-	if (len == 0 || len > RC_BUF_SIZE)
-		len = RC_BUF_SIZE;
 
-	switch (cmd) {
+	switch (RC_IOC_NR(cmd)) {
+	case RC_IOC_GPIO_1000:
+		/* Returns whether init is currently driven as an output. */
+		return gDeviceData->init_state;
+
 	case RC_IOC_GPIO_1001:
-		/* Direction input, sample, optionally drive high again. */
-		gpio_direction_input(gDeviceData->init_gpio);
-		ret = gpio_get_value(gDeviceData->init_gpio);
-		if (val)
+		if (arg == 0) {
+			gpio_direction_input(gDeviceData->init_gpio);
+			gDeviceData->init_state = 0;
+			return gpio_get_value(gDeviceData->init_gpio);
+		}
+		if (arg == 1) {
 			gpio_direction_output(gDeviceData->init_gpio, 1);
-		return ret;
+			gDeviceData->init_state = 1;
+			return 0;
+		}
+		return 0;
 
 	case RC_IOC_GPIO_1002:
-		return gpio_get_value(gDeviceData->init_gpio);
+		ret = gpio_get_value(gDeviceData->init_gpio);
+		gDeviceData->init_val = ret;
+		return ret;
 
 	case RC_IOC_GPIO_1003:
-		gpio_set_value(gDeviceData->en_gpio, val);
+		gpio_set_value(gDeviceData->init_gpio, val);
+		gDeviceData->init_val = val;
 		return 0;
 
 	case RC_IOC_GPIO_1004:
+		if (!gDeviceData->reset_gpio)
+			return -1;
 		gpio_set_value(gDeviceData->reset_gpio, val);
 		return 0;
 
 	case RC_IOC_POWER_ON:
+		if (!gDeviceData->reset_gpio || !gDeviceData->init_gpio)
+			return -1;
 		rc_power_sequence(true);
 		return 0;
 
 	case RC_IOC_POWER_OFF:
+		if (!gDeviceData->reset_gpio || !gDeviceData->init_gpio)
+			return -1;
 		rc_power_sequence(false);
 		return 0;
 
 	case RC_IOC_I2C_WRITE:
+		if (copy_from_user(&xfer, (void __user *)arg, sizeof(xfer)))
+			return -EFAULT;
+		if (xfer.len == 0 || xfer.len > RC_BUF_SIZE)
+			return -EINVAL;
+		rc_init_wakeup(gDeviceData);
 		mutex_lock(&tx_lock);
 		memset(_i2c_buf, 0, RC_BUF_SIZE);
-		if (copy_from_user(_i2c_buf, (void __user *)arg, len))
+		if (copy_from_user(_i2c_buf, xfer.buf, xfer.len))
 			ret = -EFAULT;
 		else
 			ret = i2c_master_send(gDeviceData->client,
-					      _i2c_buf, len);
+					      _i2c_buf, xfer.len);
 		mutex_unlock(&tx_lock);
 		return ret;
 
 	case RC_IOC_I2C_WRRD:
+		if (copy_from_user(&xfer, (void __user *)arg, sizeof(xfer)))
+			return -EFAULT;
+		if (xfer.len == 0 || xfer.len > RC_BUF_SIZE)
+			return -EINVAL;
 		/* Two-message write-then-read transaction on addr 0x50. */
 		mutex_lock(&rx_lock);
 		memset(_i2c_buf, 0, RC_BUF_SIZE);
-		if (copy_from_user(_i2c_buf, (void __user *)arg, len)) {
+		if (copy_from_user(_i2c_buf, xfer.buf, xfer.len)) {
 			mutex_unlock(&rx_lock);
 			return -EFAULT;
 		}
 		msg[0].addr = RC_I2C_ADDR;
 		msg[0].flags = 0;
-		msg[0].len = len;
+		msg[0].len = xfer.len;
 		msg[0].buf = _i2c_buf;
 		msg[1].addr = RC_I2C_ADDR;
 		msg[1].flags = I2C_M_RD;
-		msg[1].len = len;
+		msg[1].len = xfer.len;
 		msg[1].buf = _i2c_buf;
 		ret = i2c_transfer(gDeviceData->client->adapter, msg, 2);
-		if (ret >= 0 && copy_to_user((void __user *)arg,
-					     _i2c_buf, len))
+		if (ret >= 0 && copy_to_user(xfer.buf, _i2c_buf, xfer.len))
 			ret = -EFAULT;
 		mutex_unlock(&rx_lock);
 		return ret;
@@ -263,7 +329,7 @@ static long remote_ctrl_ioctl(struct file *file, unsigned int cmd,
 
 static int remote_ctrl_open(struct inode *inode, struct file *file)
 {
-	return gDeviceData ? 0 : -ENODEV;
+	return 0;
 }
 
 static int remote_ctrl_release(struct inode *inode, struct file *file)
@@ -363,37 +429,50 @@ static int rc_request_gpios(struct remote_ctrl_data *pdata)
 {
 	int ret;
 
-	ret = gpio_request(pdata->en_gpio, "raon_rc_en");
-	if (ret)
-		return ret;
-	ret = gpio_request(pdata->init_gpio, "raon_rc_int");
-	if (ret)
-		goto free_en;
-	ret = gpio_request(pdata->reset_gpio, "raon_rc_reset");
-	if (ret)
-		goto free_init;
-
-	gpio_direction_output(pdata->en_gpio, 1);
-	gpio_direction_output(pdata->init_gpio, 1);
-	gpio_direction_output(pdata->reset_gpio, 1);
-	gpio_set_value(pdata->reset_gpio, 0);
-	msleep(10);
-	gpio_set_value(pdata->reset_gpio, 1);
-	msleep(10);
+	if (pdata->en_gpio) {
+		ret = gpio_request(pdata->en_gpio, "raon_rc_en");
+		if (ret)
+			return ret;
+		gpio_direction_output(pdata->en_gpio, 1);
+		msleep(25);
+	}
+	if (pdata->init_gpio) {
+		ret = gpio_request(pdata->init_gpio, "raon_rc_int");
+		if (ret)
+			goto free_en;
+		gpio_direction_output(pdata->init_gpio, 1);
+		gpio_set_value(pdata->init_gpio, 1);
+		pdata->init_state = 1;
+		pdata->init_val = 1;
+	}
+	if (pdata->reset_gpio) {
+		ret = gpio_request(pdata->reset_gpio, "raon_rc_reset");
+		if (ret)
+			goto free_init;
+		gpio_direction_output(pdata->reset_gpio, 1);
+		gpio_set_value(pdata->reset_gpio, 0);
+		msleep(10);
+		gpio_set_value(pdata->reset_gpio, 1);
+	}
 	return 0;
 
 free_init:
-	gpio_free(pdata->init_gpio);
+	if (pdata->init_gpio)
+		gpio_free(pdata->init_gpio);
 free_en:
-	gpio_free(pdata->en_gpio);
+	if (pdata->en_gpio)
+		gpio_free(pdata->en_gpio);
 	return ret;
 }
 
 static void rc_free_gpios(struct remote_ctrl_data *pdata)
 {
-	gpio_free(pdata->reset_gpio);
-	gpio_free(pdata->init_gpio);
-	gpio_free(pdata->en_gpio);
+	if (pdata->reset_gpio)
+		gpio_free(pdata->reset_gpio);
+	if (pdata->init_gpio)
+		gpio_free(pdata->init_gpio);
+	if (pdata->en_gpio)
+		gpio_free(pdata->en_gpio);
 }
 
 /* ------------------------------------------------------------------ */
@@ -495,14 +574,12 @@ static int remote_ctrl_remove(struct i2c_client *client)
 static int remote_ctrl_suspend(struct device *dev)
 {
 	pr_info("[remote_ir]: IR remote_ctrl_suspend\n");
-	remote_pinctrl_select(false);
 	return 0;
 }
 
 static int remote_ctrl_resume(struct device *dev)
 {
 	pr_info("[remote_ir]: IR remote_ctrl_resume\n");
-	remote_pinctrl_select(true);
 	return 0;
 }
 

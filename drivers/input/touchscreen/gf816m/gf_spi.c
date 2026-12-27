@@ -94,6 +94,34 @@ struct gf_ioc_transfer {
 #define GF_CMD_READ		0xF1
 
 /* DT properties (gf_strings.txt, decoded from gf_probe adrp+add pairs). */
+/*
+ * Sensor configuration block written to 0x8047 (249 bytes), extracted
+ * verbatim from stock vmlinux config_buf_list at 0xffffffc00157d44c.
+ */
+static const u8 gf_config_table[249] = {
+	0x41, 0x3c, 0x3c, 0xe4, 0x0c, 0x30, 0x5f, 0x03, 0x00, 0x50, 0x35, 0x41,
+	0x41, 0xe4, 0x0c, 0x30, 0x2f, 0x03, 0x02, 0x03, 0x11, 0xa0, 0x0d, 0xfa,
+	0x14, 0x01, 0x00, 0x0f, 0x0f, 0xb2, 0x3f, 0xb3, 0x33, 0x03, 0x30, 0x20,
+	0x00, 0x05, 0x0e, 0x09, 0x0a, 0x0b, 0x22, 0x95, 0x08, 0x10, 0x12, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18,
+	0xe8, 0x25, 0x04, 0xca, 0xa4, 0x26, 0x66, 0x00, 0x00, 0x00, 0x01, 0x00,
+	0x01, 0x0f, 0x96, 0x00, 0x01, 0x02, 0x85, 0x00, 0x03, 0x20, 0x20, 0x50,
+	0x3e, 0x11, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0x09, 0x00, 0x31, 0x00,
+	0x07, 0x14, 0x41, 0x00, 0x50, 0x00, 0x00, 0x00, 0x40, 0x00, 0x04, 0x00,
+	0x32, 0x01, 0xa0, 0x00, 0x00, 0x79, 0xc8, 0x00, 0x00, 0x00, 0x28, 0x00,
+	0x05, 0x04, 0x50, 0x00, 0x08, 0x00, 0x07, 0x00, 0x20, 0x00, 0x18, 0x00,
+	0x3b, 0x00, 0x5d, 0x00, 0x22, 0x00, 0x00, 0x00, 0x03, 0x07, 0x80, 0x00,
+	0x20, 0x00, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x01,
+};
+
 #define GF_DT_IRQ_GPIO		"goodix,spi_irq_gpio"
 #define GF_DT_RESET_GPIO	"goodix,spi_reset_gpio"
 #define GF_PINCTRL_ACTIVE	"pmx_fp_active"
@@ -135,7 +163,6 @@ struct gf_dev {
 static LIST_HEAD(gf_device_list);
 static DEFINE_MUTEX(gf_device_list_lock);
 static struct class *gf_spi_class;
-static DECLARE_WAIT_QUEUE_HEAD(gf_waitq);
 
 /* ------------------------------------------------------------------ */
 /* SPI wire format                                                     */
@@ -353,8 +380,6 @@ static ssize_t gf_read(struct file *filp, char __user *ubuf,
 	if (ret > 0) {
 		if (copy_to_user(ubuf, gdev->buffer + 5, count))
 			ret = -EFAULT;
-		else
-			gdev->buf_status = 0;
 	}
 	mutex_unlock(&gdev->buf_lock);
 
@@ -425,6 +450,8 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 				if (copy_to_user(tr.buf, gdev->buffer + 5,
 						 tr.len))
 					ret = -EFAULT;
+				else
+					ret = 0;
 			}
 		} else if (tr.cmd == GF_CMD_WRITE) {
 			ubuf = tr.buf;
@@ -441,6 +468,8 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			}
 			ret = gf_spi_write_bytes(gdev, tr.addr, tr.len,
 						 gdev->buffer);
+			if (ret >= 0)
+				ret = 0;
 		} else {
 			pr_err("goodix_fp: unknown transfer cmd 0x%02x\n",
 			       tr.cmd);
@@ -471,21 +500,22 @@ static long gf_compat_ioctl(struct file *filp, unsigned int cmd,
 	return gf_ioctl(filp, cmd, arg);
 }
 
+/*
+ * Vendor gf_poll(): read 0x8140 into gdev->buf_status and report readable
+ * when bit7 (signed negative) is set.  No wait queue is used; readiness is
+ * delivered either by poll() on a fresh register read or by SIGIO.
+ */
 static unsigned int gf_poll(struct file *filp, poll_table *wait)
 {
 	struct gf_dev *gdev = filp->private_data;
-	unsigned int mask = 0;
-	u8 status = 0;
 
 	if (!gdev)
 		return 0;
 
-	poll_wait(filp, &gf_waitq, wait);
-	gf_spi_read_byte(gdev, GF_REG_IRQ_STATUS, &status);
-	if (gdev->buf_status & 0x80)
-		mask = POLLIN | POLLRDNORM;
-
-	return mask;
+	gf_spi_read_byte(gdev, GF_REG_IRQ_STATUS, &gdev->buf_status);
+	if ((s8)gdev->buf_status < 0)
+		return POLLIN | POLLRDNORM;
+	return 0;
 }
 
 static int gf_fasync(int fd, struct file *filp, int mode)
@@ -515,12 +545,14 @@ static const struct file_operations gf_fops = {
 /* ------------------------------------------------------------------ */
 
 /*
- * gf_irq() in the vendor driver reads 0x8140 (status), optionally 0x8043
- * (mode), reports navigation keys through an input device, clears 0x8140,
- * and signals userspace.  We keep the notification path and the key codes
- * (KEY_HOME 0x66 / KEY_MENU 0x8b / KEY_BACK 0x9e seen in the disassembly)
- * but leave the vendor's fingerprint algorithm to gx_fpd, which fetches
- * the raw frame through read().
+ * gf_irq() mirrors the vendor driver:
+ *   - read status (0x8140); only act when bit7 is set,
+ *   - read mode (0x8043),
+ *   - mode 0/1/3 report navigation keys via the input device,
+ *   - mode 0x56 only signals userspace through fasync (SIGIO / POLL_IN)
+ *     and deliberately leaves 0x8140 uncleared so gx_fpd's SIGIO handler
+ *     can read the status/mode bits itself and clear the register after
+ *     processing (see sig_handler in libfphal.so).
  */
 static irqreturn_t gf_irq(int irq, void *handle)
 {
@@ -530,19 +562,84 @@ static irqreturn_t gf_irq(int irq, void *handle)
 	wake_lock(&gdev->fp_wake_lock);
 	pm_wakeup_event(&gdev->spi->dev, 200);
 
-	if (gf_spi_read_byte(gdev, GF_REG_IRQ_STATUS, &status) == 0 &&
-	    (status & 0x80))
-		gf_spi_read_byte(gdev, GF_REG_MODE, &mode);
+	if (gf_spi_read_byte(gdev, GF_REG_IRQ_STATUS, &status))
+		goto out;
 
+	if (!(status & 0x80)) {
+		pr_debug("goodix_fp: invalid irq status=0x%02x\n", status);
+		goto out;
+	}
+
+	if (gf_spi_read_byte(gdev, GF_REG_MODE, &mode))
+		goto out;
 	gdev->mode = mode;
-	/* Vendor clears the interrupt status register after handling. */
-	gf_spi_write_byte(gdev, GF_REG_IRQ_STATUS, 0);
 
-	gdev->buf_status = (s8)(0x80 | status);
-	kill_fasync(&gdev->async, SIGIO, POLL_IN);
-	wake_up_interruptible(&gf_waitq);
+	switch (mode) {
+	case 0:
+		if ((status & 0x08) && gdev->input) {
+			input_event(gdev->input, EV_KEY, KEY_BACK,
+				    (status >> 2) & 1);
+			input_event(gdev->input, EV_SYN, 0, 0);
+			gf_spi_write_byte(gdev, GF_REG_IRQ_STATUS, 0);
+		} else if ((status & 0x02) && gdev->input) {
+			input_event(gdev->input, EV_KEY, KEY_MENU,
+				    status & 1);
+			input_event(gdev->input, EV_SYN, 0, 0);
+			gf_spi_write_byte(gdev, GF_REG_IRQ_STATUS, 0);
+		} else if (gdev->async) {
+			kill_fasync(&gdev->async, SIGIO, POLL_IN);
+		}
+		break;
+
+	case 1:
+		if (status & 0x2a) {
+			if (gdev->input) {
+				if (status & 0x20) {
+					input_event(gdev->input, EV_KEY, KEY_HOME,
+						    (status >> 4) & 1);
+					input_event(gdev->input, EV_SYN, 0, 0);
+				} else if (status & 0x08) {
+					input_event(gdev->input, EV_KEY, KEY_BACK,
+						    (status >> 2) & 1);
+					input_event(gdev->input, EV_SYN, 0, 0);
+				} else if (status & 0x02) {
+					input_event(gdev->input, EV_KEY, KEY_MENU,
+						    status & 1);
+					input_event(gdev->input, EV_SYN, 0, 0);
+				}
+			}
+		}
+		if (gdev->async)
+			kill_fasync(&gdev->async, SIGIO, POLL_IN);
+		break;
+
+	case 2:
+		break;
+
+	case 3:
+		if ((status & 0x30) == 0x30) {
+			if (gdev->input) {
+				input_event(gdev->input, EV_KEY, KEY_POWER, 1);
+				input_event(gdev->input, EV_SYN, 0, 0);
+				input_event(gdev->input, EV_KEY, KEY_POWER, 0);
+				input_event(gdev->input, EV_SYN, 0, 0);
+			}
+			if (gdev->async)
+				kill_fasync(&gdev->async, SIGIO, POLL_IN);
+		}
+		break;
+
+	case 0x56:
+		if (gdev->async)
+			kill_fasync(&gdev->async, SIGIO, POLL_IN);
+		break;
+
+	default:
+		break;
+	}
 
 	pr_debug("goodix_fp: irq status=0x%02x mode=0x%02x\n", status, mode);
+out:
 	wake_unlock(&gdev->fp_wake_lock);
 	return IRQ_HANDLED;
 }
@@ -806,6 +903,15 @@ static int gf_probe(struct spi_device *spi)
 	gf_spi_setup(gdev, GF_SPEED_PROBE);
 	gf_hw_reset(gdev);
 	msleep(300);
+
+	/* Stock probe writes the 249-byte config block to 0x8047..0x813f. */
+	mutex_lock(&gdev->buf_lock);
+	memcpy(gdev->buffer + 3, gf_config_table, sizeof(gf_config_table));
+	ret = gf_spi_write_bytes(gdev, 0x8047, sizeof(gf_config_table),
+				 gdev->buffer);
+	mutex_unlock(&gdev->buf_lock);
+	if (ret < 0)
+		dev_warn(dev, "config write failed %d\n", ret);
 
 	ret = gf_spi_read_byte(gdev, GF_REG_CHIP_ID, &chip_id);
 	if (ret)
